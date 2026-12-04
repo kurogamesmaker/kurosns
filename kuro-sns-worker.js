@@ -25,7 +25,7 @@ function corsPreflight(request,env){
  if(!allowedOrigins(env).has(origin))return new Response("Origin not allowed",{status:403});
  return new Response(null,{status:204,headers:corsHeaders(request,env)});
 }
-function allowedOrigins(env){return new Set([...String(env.ALLOWED_ORIGIN||"").split(",").map(value=>value.trim()).filter(Boolean),"https://kurosns.cc.cd","https://www.kurosns.cc.cd"]);}
+function allowedOrigins(env){return new Set([...String(env.ALLOWED_ORIGIN||"").split(",").map(value=>value.trim()).filter(Boolean),"https://kurosns.cc.cd","https://www.kurosns.cc.cd","https://kurolab.cc.cd"]);}
 const PROFILE_COLUMNS="id,username,display_name,bio,avatar_url,website,social_links,kuro_id,updated_at";
 const PROFILE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function profileFromRow(row){
