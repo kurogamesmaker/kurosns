@@ -1,5 +1,12 @@
 # KURO SNS
 
-Independent production repository for KURO SNS.
+KURO SNS の本番アプリケーションリポジトリです。
 
-The application entry point is `kuro-sns.html`. Cloudflare Worker configuration and database migrations are included in this repository.
+- 本番サイト: https://kurosns.cc.cd
+- API: https://api.kurosns.cc.cd
+- フロントエンド入口: `kuro-sns.html`
+- Cloudflare Worker: `kuro-sns-api`
+- Supabase認証・プロフィール: `supabase/`
+- Cloudflare D1マイグレーション: `cloudflare/migrations/`
+
+Cloudflare Worker の設定は `wrangler.toml` で管理します。リポジトリのルートから `npx wrangler deploy --config wrangler.toml` でデプロイします。
