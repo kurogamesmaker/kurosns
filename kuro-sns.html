@@ -3208,7 +3208,7 @@ function openCommSettings(){
       createPanel.append(field('ロール名',createName),field('ロールカラー',makePalette(createColor,next=>{createColor=next})),row(create,settingButton('キャンセル','ghost',()=>{createPanel.hidden=true})));
       const add=settingButton('＋ ロールを作成','',()=>{closeEditor();createPanel.hidden=!createPanel.hidden});
       box.append(list,row(add),editor,createPanel);
-      box.append(h('div','community-settings-note','カスタムロールとメンバーへの複数付与は、このテストページのブラウザ内に保存されます。複数ユーザーで共有するには、Supabase/TiDB側にロール・割当データとAPI権限検証を追加する必要があります。'));
+      box.append(h('div','community-settings-note','カスタムロールとメンバーへの複数付与は、このブラウザ内に保存されます。複数ユーザーで共有するには、Supabase/TiDB側にロール・割当データとAPI権限検証を追加する必要があります。'));
       main.appendChild(box);
     }
     async function renderMembers(){
