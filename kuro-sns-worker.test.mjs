@@ -339,7 +339,7 @@ test("KURO ID gate proof can be consumed using the Supabase-side normalized iden
 
 test("KURO SNS login uses the production authentication gate and uses Supabase username-auth for email, username and KURO ID",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- const authFunction=fs.readFileSync(new URL("../supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
+ const authFunction=fs.readFileSync(new URL("./supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
  assert.ok(html.includes("API_BASE+'/auth-gate'"));
  assert.ok(html.includes("clientApp:'kuro-sns'"));
  assert.ok(html.includes("API_BASE+'/supabase-proxy/functions/v1/username-auth'"));
@@ -381,7 +381,7 @@ test("user realtime WebSocket route accepts the authenticated Supabase user room
 
 test("KURO SNS login uses the Supabase username-auth function, not the nonexistent Worker /login route",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- const authFunction=fs.readFileSync(new URL("../supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
+ const authFunction=fs.readFileSync(new URL("./supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
  assert.ok(html.includes("API_BASE+'/auth-gate'"));
  assert.ok(html.includes("API_BASE+'/supabase-proxy/functions/v1/username-auth'"));
  assert.equal(html.includes("API_BASE+'/login'"),false);
