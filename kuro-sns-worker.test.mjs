@@ -264,7 +264,7 @@ function makeAuthGateEnv(){
     };
     hubs.set(key,new RealtimeHub({storage},{}));
    }
-   return {fetch:request=>hubs.get(key).fetch(request)};
+   return {fetch:(input,init={})=>hubs.get(key).fetch(input instanceof Request?input:new Request(input,init))};
   }
  };
  return {ALLOWED_ORIGIN:"https://kurosns.cc.cd",REALTIME};
@@ -424,7 +424,7 @@ test("Supabase Auth requests are proxied through the Cloudflare Worker",async t=
  assert.equal(captured.url.pathname,"/auth/v1/signup");
  assert.equal(captured.init.headers.get("apikey"),SUPABASE_ANON_KEY);
  assert.equal(captured.init.headers.get("authorization"),null);
- assert.equal(captured.init.headers.get("origin"),null);
+ assert.equal(captured.init.headers.get("origin"),"https://kurolab.cc.cd");
  assert.deepEqual(await response.json(),{session:{access_token:"proxy-token"}});
 });
 
