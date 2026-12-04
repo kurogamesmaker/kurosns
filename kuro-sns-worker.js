@@ -4,15 +4,23 @@ const parse=async r=>{try{return await r.json()}catch{return{}}};
 const payload=row=>({...row,...(row.payload?JSON.parse(row.payload):{})});
 const CORS_METHODS="GET,POST,PATCH,PUT,DELETE,OPTIONS";
 const CORS_HEADERS="authorization,content-type,apikey,x-client-info,x-supabase-api-version,accept-profile,content-profile,prefer,range";
+function normalizeOrigin(value){
+ try{
+  const parsed=new URL(String(value||""));
+  if(!["https:","http:"].includes(parsed.protocol)||parsed.username||parsed.password)return "";
+  return parsed.origin.toLowerCase();
+ }catch{return "";}
+}
 function corsHeaders(request,env){
- const origin=request.headers.get("Origin")||"";
+ const origin=normalizeOrigin(request.headers.get("Origin"));
  const headers=new Headers({
   "access-control-allow-methods":CORS_METHODS,
   "access-control-allow-headers":CORS_HEADERS,
   "access-control-max-age":"86400",
+  "access-control-expose-headers":"cf-ray",
   "vary":"Origin"
  });
- if(allowedOrigins(env).has(origin))headers.set("access-control-allow-origin",origin);
+ if(origin&&allowedOrigins(env).has(origin))headers.set("access-control-allow-origin",origin);
  return headers;
 }
 function cors(response,request,env){
@@ -25,7 +33,9 @@ function corsPreflight(request,env){
  if(!allowedOrigins(env).has(origin))return new Response("Origin not allowed",{status:403});
  return new Response(null,{status:204,headers:corsHeaders(request,env)});
 }
-function allowedOrigins(env){return new Set([...String(env.ALLOWED_ORIGIN||"").split(",").map(value=>value.trim()).filter(Boolean),"https://kurosns.cc.cd","https://www.kurosns.cc.cd","https://kurolab.cc.cd"]);}
+function allowedOrigins(env){
+ return new Set([...String(env.ALLOWED_ORIGIN||"").split(","),"https://kurosns.cc.cd","https://www.kurosns.cc.cd","https://kurolab.cc.cd"].map(normalizeOrigin).filter(Boolean));
+}
 const PROFILE_COLUMNS="id,username,display_name,bio,avatar_url,website,social_links,kuro_id,updated_at";
 const PROFILE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function profileFromRow(row){
