@@ -393,6 +393,13 @@ test("user realtime WebSocket route accepts the authenticated Supabase user room
  assert.equal(new URL(forwarded.request.url).searchParams.get("userId"),USER_ID);
 });
 
+test("RealtimeHub uses the supported WebSocket.accept options signature",()=>{
+ const source=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
+ // Cloudflare WebSocket.accept accepts an optional options object, not a subprotocol string.
+ assert.match(source,/server\.accept\(\);/);
+ assert.doesNotMatch(source,/server\.accept\(\s*["'][^"']+["']\s*\)/);
+});
+
 test("KURO SNS login uses the Supabase username-auth function, not the nonexistent Worker /login route",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
  const authFunction=fs.readFileSync(new URL("./supabase/functions/username-auth/index.ts",import.meta.url),"utf8");
