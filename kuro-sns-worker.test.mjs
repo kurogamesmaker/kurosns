@@ -39,16 +39,16 @@ test("health is public and identifies KURO SNS",async()=>{
 });
 
 test("health responds with CORS headers for the deployed KURO SNS domain",async()=>{
- const response=await worker.fetch(new Request("https://example.test/api/health",{headers:{origin:"https://kurolab.cc.cd"}}),{ALLOWED_ORIGIN:"https://kurogamesmaker.github.io"});
+ const response=await worker.fetch(new Request("https://example.test/api/health",{headers:{origin:"https://kurosns.cc.cd"}}),{ALLOWED_ORIGIN:"https://kurosns.cc.cd"});
  assert.equal(response.status,200);
- assert.equal(response.headers.get("access-control-allow-origin"),"https://kurolab.cc.cd");
+ assert.equal(response.headers.get("access-control-allow-origin"),"https://kurosns.cc.cd");
 });
 test("preflight OPTIONS returns explicit CORS headers for the production KURO SNS origin",async()=>{
  const response=await worker.fetch(new Request("https://example.test/api/auth-gate",{
-  method:"OPTIONS",headers:{origin:"https://kurolab.cc.cd","access-control-request-method":"POST","access-control-request-headers":"content-type"}
- }),{ALLOWED_ORIGIN:"https://kurogamesmaker.github.io"});
+  method:"OPTIONS",headers:{origin:"https://kurosns.cc.cd","access-control-request-method":"POST","access-control-request-headers":"content-type"}
+ }),{ALLOWED_ORIGIN:"https://kurosns.cc.cd"});
  assert.equal(response.status,204);
- assert.equal(response.headers.get("access-control-allow-origin"),"https://kurolab.cc.cd");
+ assert.equal(response.headers.get("access-control-allow-origin"),"https://kurosns.cc.cd");
  assert.match(response.headers.get("access-control-allow-methods"),/POST/);
  assert.match(response.headers.get("access-control-allow-headers"),/content-type/i);
  assert.match(response.headers.get("access-control-allow-headers"),/accept-profile/i);
@@ -58,7 +58,7 @@ test("preflight OPTIONS returns explicit CORS headers for the production KURO SN
 test("preflight OPTIONS rejects unapproved origins without reflecting them",async()=>{
  const response=await worker.fetch(new Request("https://example.test/api/auth-gate",{
   method:"OPTIONS",headers:{origin:"https://attacker.example","access-control-request-method":"POST","access-control-request-headers":"content-type"}
- }),{ALLOWED_ORIGIN:"https://kurogamesmaker.github.io"});
+ }),{ALLOWED_ORIGIN:"https://kurosns.cc.cd"});
  assert.equal(response.status,403);
  assert.equal(response.headers.get("access-control-allow-origin"),null);
 });
@@ -253,7 +253,7 @@ function makeAuthGateEnv(){
    return {fetch:request=>hubs.get(key).fetch(request)};
   }
  };
- return {ALLOWED_ORIGIN:"https://kurogamesmaker.github.io",REALTIME};
+ return {ALLOWED_ORIGIN:"https://kurosns.cc.cd",REALTIME};
 }
 
 test("POST /auth-gate issues a one-time proof before Supabase authentication and binds it to the client IP",async()=>{
@@ -302,10 +302,10 @@ test("POST /auth-gate rate-limits each client IP independently",async()=>{
 });
 
 
-test("POST /auth-gate accepts the deployed KURO SNS domain even when the legacy Pages origin remains configured",async()=>{
+test("POST /auth-gate accepts the production KURO SNS domain",async()=>{
  const env=makeAuthGateEnv();
  const response=await worker.fetch(new Request("https://example.test/api/auth-gate",{
-  method:"POST",headers:{origin:"https://kurolab.cc.cd","content-type":"application/json","CF-Connecting-IP":"203.0.113.17"},
+  method:"POST",headers:{origin:"https://kurosns.cc.cd","content-type":"application/json","CF-Connecting-IP":"203.0.113.17"},
   body:JSON.stringify({operation:"issue",authAction:"login",identity:"test_user"})
  }),env);
  assert.equal(response.status,200);
@@ -350,7 +350,7 @@ test("KURO SNS login uses the production authentication gate and uses Supabase u
  assert.ok(authFunction.includes(String.raw`const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;`));
  assert.ok(authFunction.includes("clientApp === \"kuro-sns\""));
  assert.ok(authFunction.includes("api.kurosns.cc.cd/api/auth-gate"));
- assert.ok(authFunction.includes("https://kurogamesmaker.github.io"));
+ assert.ok(authFunction.includes("https://kurosns.cc.cd"));
 });
 
 test("POST /auth-gate accepts ordinary email addresses and rejects malformed ones",async()=>{
@@ -389,7 +389,7 @@ test("KURO SNS login uses the Supabase username-auth function, not the nonexiste
  assert.ok(authFunction.includes('eq("kuro_id"'));
  assert.ok(authFunction.includes("createKuroIdGateIdentity"));
  assert.ok(authFunction.includes(String.raw`const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;`));
- assert.ok(authFunction.includes("https://kurogamesmaker.github.io"));
+ assert.ok(authFunction.includes("https://kurosns.cc.cd"));
 });
 
 test("Supabase Auth requests are proxied through the Cloudflare Worker",async t=>{
@@ -402,9 +402,9 @@ test("Supabase Auth requests are proxied through the Cloudflare Worker",async t=
  };
  t.after(()=>{globalThis.fetch=originalFetch});
  const response=await worker.fetch(new Request("https://example.test/api/supabase-proxy/auth/v1/signup",{
-  method:"POST",headers:{origin:"https://kurolab.cc.cd","content-type":"application/json",apikey:"browser-placeholder",authorization:"Bearer kuro-sns-cloudflare-proxy"},
+  method:"POST",headers:{origin:"https://kurosns.cc.cd","content-type":"application/json",apikey:"browser-placeholder",authorization:"Bearer kuro-sns-cloudflare-proxy"},
   body:JSON.stringify({email:"test@example.invalid",password:"test-password"})
- }),{ALLOWED_ORIGIN:"https://kurolab.cc.cd",SUPABASE_URL,SUPABASE_ANON_KEY});
+ }),{ALLOWED_ORIGIN:"https://kurosns.cc.cd",SUPABASE_URL,SUPABASE_ANON_KEY});
  assert.equal(response.status,200);
  assert.equal(captured.url.origin,SUPABASE_URL);
  assert.equal(captured.url.pathname,"/auth/v1/signup");
@@ -415,7 +415,7 @@ test("Supabase Auth requests are proxied through the Cloudflare Worker",async t=
 });
 
 test("Supabase proxy rejects unapproved paths",async()=>{
- const response=await worker.fetch(new Request("https://example.test/api/supabase-proxy/rest/v1/users",{headers:{origin:"https://kurolab.cc.cd"}}),{ALLOWED_ORIGIN:"https://kurolab.cc.cd",SUPABASE_URL,SUPABASE_ANON_KEY});
+ const response=await worker.fetch(new Request("https://example.test/api/supabase-proxy/rest/v1/users",{headers:{origin:"https://kurosns.cc.cd"}}),{ALLOWED_ORIGIN:"https://kurosns.cc.cd",SUPABASE_URL,SUPABASE_ANON_KEY});
  assert.equal(response.status,404);
 });
 
