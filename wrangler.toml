@@ -52,6 +52,6 @@ migrations_dir = "cloudflare/migrations/social"
 name = "REALTIME"
 class_name = "RealtimeHub"
 
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["RealtimeHub"]
+[exports.RealtimeHub]
+type = "durable-object"
+storage = "sqlite"
