@@ -1,20 +1,19 @@
-# KURO SNS test backend
+# KURO SNS 本番バックエンド
 
-このディレクトリは \`test/kuro-sns.html\` 専用です。リポジトリ直下のWorker・wrangler設定・SNS APIは変更しません。
+このリポジトリはKURO SNS本番環境のアプリケーション、Cloudflare Worker、データベースマイグレーションを管理します。
 
 ## 構成
 - Supabase Auth: ユーザー認証とUUID発行
-- Supabase \`public.profiles\`: 表示名、ユーザーネーム、自己紹介、プロフィール画像、ウェブサイト、SNSリンクなどプロフィールの唯一の保存先
+- Supabase `public.profiles`: 表示名、ユーザーネーム、自己紹介、プロフィール画像、ウェブサイト、SNSリンクなどプロフィールの唯一の保存先
 - Cloudflare D1: 投稿、コメント、リアクション、DM、グループチャット、コミュニティ、交流データ。各レコードにはSupabase AuthのUUIDだけを保存し、プロフィール情報は複製しない
 - Cloudflare Durable Objects: WebSocketによる入力中・presence等のリアルタイムイベント
-- Cloudinary: メディアアップロード（unsigned upload preset）
-- Cloudflare Worker: \`kuro-sns-worker.js\`
+- Cloudinary: メディアアップロード
+- Cloudflare Worker: `kuro-sns-worker.js`（Worker名: `kuro-sns-api`）
 
 ## プロフィールとユーザーID
-- \`auth.users.id\` と \`public.profiles.id\` は同じUUIDです。
-- 新規登録時はSupabase Authの \`on_auth_user_created_kuro_profile\` トリガーが \`public.profiles\` を作成します。
-- WorkerはBearer access tokenをSupabase Authで検証し、本人のプロフィールを \`public.profiles\` から取得・更新します。
-- 公開プロフィールの参照もSupabase Data API経由で行い、D1の \`user_profiles\` テーブルは使用しません。
+- `auth.users.id` と `public.profiles.id` は同じUUIDです。
+- 新規登録時はSupabase Authのプロフィール作成トリガーが `public.profiles` を作成します。
+- WorkerはBearer access tokenをSupabase Authで検証し、本人のプロフィールを `public.profiles` から取得・更新します。
 - D1の投稿・DM・メンバーなどはSupabase UUIDでユーザーを参照します。プロフィール項目をD1に書き込まないでください。
 
 ## データベース
@@ -28,28 +27,29 @@
 | DB_COMMUNITY | kuro-sns-community |
 | DB_SOCIAL | kuro-sns-social |
 
-マイグレーションSQLは \`cloudflare/migrations/\` に機能別で保存。D1間のJOIN/トランザクションは使わず、API側でUUIDを介して整合性を保ちます。
+マイグレーションSQLは `cloudflare/migrations/` に機能別で保存。D1間のJOIN/トランザクションは使わず、API側でUUIDを介して整合性を保ちます。
 
-## Worker secrets
-\`test/\` を作業ディレクトリとして次を設定してください:
-- \`SUPABASE_URL\`
-- \`SUPABASE_ANON_KEY\`（publishable/anon key）
-- \`CLOUDINARY_CLOUD_NAME\`
-- \`CLOUDINARY_UPLOAD_PRESET\`
+## Worker設定
+Workerの環境変数・バインディング:
+- `ALLOWED_ORIGIN`
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- D1: `DB_POSTS`、`DB_COMMENTS`、`DB_LIKES`、`DB_DM`、`DB_GROUP`、`DB_COMMUNITY`、`DB_SOCIAL`
+- Durable Object: `REALTIME` → `RealtimeHub`
 
-service role keyやsecret keyをブラウザに置かないでください。プロフィール更新はログイン中ユーザーのJWTと \`public.profiles\` のRLSで制御します。
+service role keyやsecret keyをブラウザに置かないでください。プロフィール更新はログイン中ユーザーのJWTと `public.profiles` のRLSで制御します。
 
 ## デプロイ
-\`\`\`sh
-cd test
-npx wrangler deploy --config wrangler.toml
-npx wrangler d1 execute kuro-sns-social --remote --file=cloudflare/migrations/social/0008_retire_d1_user_profiles.sql --config wrangler.toml
-\`\`\`
+リポジトリのルートで実行します:
 
-初期7DBのスキーマはCloudflare側に直接適用済みです。D1のmigration履歴が未作成の場合は、既存SQLを一括で再適用せず、追加マイグレーションを個別に適用してください。
+```sh
+npx wrangler deploy --config wrangler.toml
+```
+
+初期7DBのスキーマはCloudflare側に適用済みです。既存データベースに対して初期SQLを一括で再適用せず、追加マイグレーションを個別に適用してください。
 
 ## フロントエンド接続
-\`kuro-sns-config.js\` の \`apiBase\` にWorkerのURL（末尾に \`/api\`）を、\`supabaseUrl\` と \`supabaseAnonKey\` にSupabaseのURLと公開用publishable keyを設定します。ログイン欄にはSupabase Authのメールアドレスとパスワードを入力します。設定が空のままなら既存のローカルモードが維持されます。
+`kuro-sns-config.js` のAPI接続先は `https://api.kurosns.cc.cd/api` です。Supabase Authの通信もCloudflare Worker経由で行います。
 
 ## API
-\`/api/health\` は公開、その他はSupabase access tokenをBearerで受け取り、Supabase Authの \`/auth/v1/user\` で検証します。プロフィールは \`/rest/v1/profiles\` から取得し、本人の行だけ更新します。未対応のAPIは404、認証失敗は401です。
+`/api/health` は公開、その他はSupabase access tokenをBearerで受け取り、Supabase Authで検証します。プロフィールはSupabase `public.profiles` から取得し、本人の行だけ更新します。未対応のAPIは404、認証失敗は401です。
