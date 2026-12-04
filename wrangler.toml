@@ -1,7 +1,7 @@
 name = "kuro-sns-api"
 main = "kuro-sns-worker.js"
 compatibility_date = "2026-12-03"
-workers_dev = true
+workers_dev = false
 
 [vars]
 ALLOWED_ORIGIN = "https://kurolab.cc.cd,https://kurosns.cc.cd,https://www.kurosns.cc.cd,https://kurogamesmaker.github.io"
