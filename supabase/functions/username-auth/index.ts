@@ -115,7 +115,7 @@ Deno.serve(async (req: Request) => {
     const gateToken = String(body?.gateToken || "");
     const clientApp = String(body?.clientApp || "");
     if (clientApp && clientApp !== "kuro-sns") return reply({ error: "不正な認証リクエストです。" }, 400, origin);
-    if (clientApp === "kuro-sns" && origin !== "https://kurosns.cc.cd" && origin !== "https://www.kurosns.cc.cd") return reply({ error: "Origin not allowed" }, 403, origin);
+    if (clientApp === "kuro-sns" && origin !== "https://kurosns.cc.cd" && origin !== "https://www.kurosns.cc.cd" && origin !== "https://kurolab.cc.cd") return reply({ error: "Origin not allowed" }, 403, origin);
 
     if (action === "change_username") {
       const username = String(body?.username || "").trim();
