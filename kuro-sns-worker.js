@@ -29,8 +29,8 @@ function cors(response,request,env){
  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
 function corsPreflight(request,env){
- const origin=request.headers.get("Origin")||"";
- if(!allowedOrigins(env).has(origin))return new Response("Origin not allowed",{status:403});
+ const origin=normalizeOrigin(request.headers.get("Origin"));
+ if(!origin||!allowedOrigins(env).has(origin))return new Response("Origin not allowed",{status:403});
  return new Response(null,{status:204,headers:corsHeaders(request,env)});
 }
 function allowedOrigins(env){
@@ -128,7 +128,8 @@ async function handleSupabaseProxy(request,env){
  const url=new URL(request.url);
  const path=url.pathname.replace(/^\/api\/supabase-proxy(?=\/)/,"");
  const method=request.method.toUpperCase();
- if(!allowedOrigins(env).has(request.headers.get("origin")||""))return bad("Origin not allowed",403);
+ const origin=normalizeOrigin(request.headers.get("origin"));
+ if(!origin||!allowedOrigins(env).has(origin))return bad("Origin not allowed",403);
  if(!env.SUPABASE_URL||!env.SUPABASE_ANON_KEY)return bad("Supabase環境変数が未設定です",503);
  const authRoute=/^\/auth\/v1\/[A-Za-z0-9/_-]+$/.test(path);
  const profileRoute=path==="/rest/v1/profiles"&&["GET","POST","PATCH"].includes(method);
@@ -138,6 +139,9 @@ async function handleSupabaseProxy(request,env){
  for(const name of ["accept","content-type","prefer","range","x-client-info","x-supabase-api-version","accept-profile","content-profile"]){
   const value=request.headers.get(name);if(value)headers.set(name,value);
  }
+ // The Worker validates this origin before proxying; forward it so Supabase Edge Functions
+ // can apply their own clientApp-specific origin policy.
+ headers.set("origin",origin);
  const authorization=request.headers.get("authorization");
  if(authorization&&!/^Bearer\s+kuro-sns-cloudflare-proxy$/i.test(authorization))headers.set("authorization",authorization);
  headers.set("apikey",env.SUPABASE_ANON_KEY);
@@ -165,8 +169,8 @@ async function handleAuthGate(request,env){
  if(KURO_ID_PATTERN.test(identity))gateIdentity=await createKuroIdGateIdentity(identity);
  const identityHash=await sha256Hex("kuro-auth-identity:"+gateIdentity);
  if(operation==="issue"){
-  const origin=request.headers.get("origin")||"";
-  if(!allowedOrigins(env).has(origin))return bad("Origin not allowed",403);
+  const origin=normalizeOrigin(request.headers.get("origin"));
+  if(!origin||!allowedOrigins(env).has(origin))return bad("Origin not allowed",403);
   const validUsername=/^[A-Za-z0-9_]{3,24}$/.test(identity);
   const validEmail=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(identity)&&identity.length<=254;
   if(!(validUsername||validEmail||KURO_ID_PATTERN.test(identity)))return bad("ログインIDを確認してください",400);
