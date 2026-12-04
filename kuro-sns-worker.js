@@ -517,7 +517,7 @@ export class RealtimeHub {
   }
   if(request.method==="POST"&&path==="/publish"){const event=await request.json();const packet=JSON.stringify({...event,at:Date.now()});for(const socket of this.sessions.keys())if(socket.readyState===1)try{socket.send(packet)}catch{}return json({ok:true});}
   if(request.headers.get("Upgrade")!=="websocket")return new Response("WebSocket required",{status:426});
-  const pair=new WebSocketPair(),client=pair[0],server=pair[1];server.accept("kuro-sns");
+  const pair=new WebSocketPair(),client=pair[0],server=pair[1];server.accept();
   const userId=new URL(request.url).searchParams.get("userId")||"anonymous";
   this.sessions.set(server,{userId});server.addEventListener("message",event=>{let data;try{data=JSON.parse(event.data)}catch{return;}if(data.type==="ping")server.send(JSON.stringify({type:"pong",at:Date.now()}));if(data.type==="typing"||data.type==="presence"){const packet=JSON.stringify({...data,userId,at:Date.now()});for(const [socket,meta] of this.sessions)if(socket!==server&&socket.readyState===1)try{socket.send(packet)}catch{}}});
   const cleanup=()=>this.sessions.delete(server);server.addEventListener("close",cleanup);server.addEventListener("error",cleanup);
