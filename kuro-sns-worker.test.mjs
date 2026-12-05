@@ -981,11 +981,16 @@ test("story upload and deletion handlers recover from API errors and prevent dup
 
 test("story tray is rendered at the top of the home feed and scrolls horizontally",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- assert.match(html,/<div class="feedscroll" id="feed">[\\s\\S]*?<div class="stories" id="stories" aria-label="ストーリー一覧"/);
- assert.match(html,/<div class="stories" id="stories"[^>]*><\\/div>/);
- assert.match(html,/\\.stories\\{[^}]*display:flex[^}]*overflow-x:auto/);
- assert.match(html,/\\.feedscroll\\{[^}]*flex:1[^}]*overflow-y:auto/);
- assert.match(html,/home:\(\)=>Promise\\.all\\(\\[loadFeed\\(\\),loadUsers\\(\\),loadTrends\\(\\),loadStories\\(\\)\\]\\)/);
- assert.match(html,/loadStorySeenIds\\(\\);\\s*renderStories\\(\\);/);
- assert.match(html,/const mine=h\\('button','story'\\)/);
+ const feedPos=html.indexOf('<div class="feedscroll" id="feed">');
+ const storyPos=html.indexOf('<div class="stories" id="stories" aria-label="ストーリー一覧"');
+ const composerPos=html.indexOf('<div class="composer">',storyPos);
+ assert.ok(feedPos>=0&&storyPos>feedPos&&composerPos>storyPos,"story tray must be above the composer inside the home feed");
+ assert.ok(html.includes(".stories{display:flex;align-items:flex-start;gap:10px;min-height:148px;"));
+ assert.ok(html.includes("overflow-x:auto;overflow-y:hidden"));
+ assert.ok(html.includes(".feedscroll{flex:1;min-height:0;overflow-y:auto}"));
+ assert.ok(html.includes("home:()=>Promise.all([loadFeed(),loadUsers(),loadTrends(),loadStories()])"));
+ const loader=html.slice(html.indexOf("async function loadStories()"),html.indexOf("function latestStoryItem"));
+ assert.ok(loader.includes("loadStorySeenIds();")&&loader.includes("renderStories();"));
+ const renderer=html.slice(html.indexOf("function renderStories()"),html.indexOf("function openStoryComposer"));
+ assert.ok(renderer.includes("const mine=h('button','story')")&&renderer.includes("box.appendChild(mine)"));
 });
