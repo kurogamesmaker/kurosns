@@ -756,6 +756,42 @@ test("a user can mark only their own notification as read",async t=>{
  assert.deepEqual(update.args.slice(1),["notif-1",USER_ID]);
 });
 
+test("opening a conversation marks only that conversation's DM notifications as read",async t=>{
+ mockSupabase(t);
+ const dmDb=new FakeD1({firstValue:sql=>sql.includes("FROM direct_participants")?{allowed:1}:null});
+ const socialDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/conversation-1/notifications/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{ok:true});
+ const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.match(update.sql,/user_id=\? AND kind='dm' AND read_at IS NULL/);
+ assert.match(update.sql,/json_extract\(payload,'\$\.conversationId'\)=\?/);
+ assert.deepEqual(update.args.slice(1),[USER_ID,"conversation-1"]);
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")&&call.sql.includes("read_at IS NULL")&&!call.sql.includes("kind='dm'")),false);
+});
+
+test("only conversation participants can mark conversation DM notifications as read",async t=>{
+ mockSupabase(t);
+ const dmDb=new FakeD1({firstValue:()=>null});
+ const socialDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/not-yours/notifications/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:new FakeD1(),DB_SOCIAL:socialDb});
+ assert.equal(response.status,403);
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")),false);
+});
+
+test("chat auto-read calls the conversation-scoped DM notification API",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.ok(html.includes("markDmNotificationsRead:i=>R('POST','/conversations/'+encodeURIComponent(i)+'/notifications/read')"));
+ assert.ok(html.includes("markConversationNotificationsRead(c.id)"));
+ assert.ok(html.includes("markConversationNotificationsRead(notification.conversationId)"));
+ assert.ok(html.includes("kind==='dm'"));
+});
+
 test("RealtimeHub response selects the offered KURO SNS WebSocket subprotocol",()=>{
  const source=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
  assert.match(source,/Sec-WebSocket-Protocol[^}]*kuro-sns/);
