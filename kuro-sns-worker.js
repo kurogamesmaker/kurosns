@@ -262,7 +262,7 @@ async function ensureOfficialCommunity(env,token,userId){
 async function route(request,env,u){
  const url=new URL(request.url),p=url.pathname.replace(/^\/api/,"").replace(/\/$/,"")||"/",m=request.method;
  if(p==="/health")return json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"});
- if(p==="/me"&&m==="GET")return json(profile(u));
+ if(p==="/me"&&m==="GET"){await ensureOfficialCommunity(env,u._accessToken,u.id);return json(profile(u));}
  if(p==="/me"&&m==="PATCH"){
   const b=await body(request);
   const values={
