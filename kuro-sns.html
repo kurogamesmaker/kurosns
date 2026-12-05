@@ -2062,6 +2062,7 @@ function syncNavigation(n){
   });
 }
 function go(n,force=false){
+  if(n!=='thread'&&$('#view-thread').classList.contains('open'))closeThreadPanel();
   const startedAt=performance.now(),target=$('#view-'+n);if(!target)return false;
   const cur=$('.view.active'),key=navigationRouteKey(n);
   if(cur&&cur.id==='view-profile-edit'&&cur.id!=='view-'+n&&!force&&profileEditHasChanges()){
