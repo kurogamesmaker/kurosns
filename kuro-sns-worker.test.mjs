@@ -574,7 +574,7 @@ test("liking a post creates one persisted like notification for its author",asyn
 test("thread reply composer keeps text when the request fails",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
  const handler=html.split(String.fromCharCode(10)).find(line=>line.includes("$('#rbtn').onclick="))||"";
- assert.match(handler,/catch\(error\)/);
+ assert.ok(handler.includes("catch(error)"));
  assert.ok(handler.indexOf("t.value=''")>handler.indexOf("API.createPost"));
  assert.ok(handler.includes("返信を投稿できませんでした"));
 });
