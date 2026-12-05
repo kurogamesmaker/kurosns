@@ -134,15 +134,19 @@ test("community history uses cursor pagination and preserves scroll position", (
 
 test("direct-message history uses cursor pagination", () => {
   assert.match(html, /chatMessageNext=null/);
-  assert.match(html, /if\(olderPage\)chatMessagesCache=\[\.\.\.pageItems,\.\.\.chatMessagesCache\]/);
+  assert.match(html, /API\.messages\(selectedConversationId,olderPage\?chatMessageNext:null\)/);
+  assert.match(html, /new Map\(chatMessagesCache\.map\(message=>\[String\(message\.id\),message\]\)\)/);
+  assert.match(html, /pageItems\.forEach\(message=>mergedMessages\.set\(String\(message\.id\),message\)\)/);
+  assert.match(html, /chatMessagesCache=\[\.\.\.mergedMessages\.values\(\)\]\.sort\(/);
   assert.match(html, /loadMsgs\(\{older:true,preserveScroll:true\}\)/);
 });
 
 test("opened community and direct-message conversations refresh periodically without replacing a stable scroll position", () => {
-  assert.match(html, /async function pollActiveMessages\(\)/);
-  assert.match(html, /await loadChMsgs\(\{silent:true\}\)/);
-  assert.match(html, /await loadMsgs\(\{silent:true\}\)/);
-  assert.match(html, /setInterval\(\(\)=>pollActiveMessages\(\),10000\)/);
+  assert.match(html, /function currentLiveSyncInterval\(view\)/);
+  assert.match(html, /if\(view==='chat'\|\|view==='community'\)return connected\?30000:8000/);
+  assert.match(html, /async function syncActiveData\(options=\{\}\)/);
+  assert.match(html, /if\(conv&&\$\('#view-chat'\)\.classList\.contains\('convopen'\)\)jobs\.push\(loadMsgs\(\{silent:true\}\)\)/);
+  assert.match(html, /setInterval\(\(\)=>\{syncActiveData\(\)\.catch\(/);
   assert.match(html, /wasAtBottom/);
 });
 
