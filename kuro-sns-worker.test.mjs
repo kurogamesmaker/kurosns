@@ -597,12 +597,15 @@ test("liking a post creates one persisted like notification for its author",asyn
  assert.equal(notifications[0].args[3],"like");
 });
 
-test("thread reply composer keeps text when the request fails",()=>{
+test("inline reply composer preserves typed text when submission fails",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- const handler=html.split(String.fromCharCode(10)).find(line=>line.includes("$('#rbtn').onclick="))||"";
- assert.ok(handler.includes("catch(error)"));
- assert.ok(handler.indexOf("t.value=''")>handler.indexOf("API.createPost"));
- assert.ok(handler.includes("返信を投稿できませんでした"));
+ const composer=html.slice(html.indexOf("function createInlineReplyComposer("),html.indexOf("async function populateInlineReplyArea("));
+ assert.ok(composer.includes("send.onclick=async()=>"));
+ assert.ok(composer.includes("await API.createPost({text,parent})"));
+ assert.ok(composer.includes("catch(error)"));
+ assert.ok(composer.includes("返信を投稿できませんでした"));
+ assert.ok(composer.includes("toast('返信を投稿しました')"));
+ assert.ok(!composer.includes("input.value=''"));
 });
 
 test("post replies expand inline inside the same post card with compact nested replies",()=>{
