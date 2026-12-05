@@ -924,6 +924,66 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
   .auth-panel h2{font-size:21px}
 }
 
+
+/* ===== X-style reply bottom sheet ===== */
+.view#view-thread{
+  display:none;position:fixed;inset:0;z-index:55;width:auto;min-width:0;max-width:none;
+  align-items:flex-end;justify-content:center;background:transparent;
+}
+.view#view-thread.open{display:flex}
+#view-thread .thread-backdrop{
+  position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;
+  background:rgba(20,20,43,.48);opacity:0;animation:thread-backdrop-in .2s ease forwards;
+}
+#view-thread .thread-sheet{
+  position:relative;z-index:1;display:flex;flex-direction:column;flex:none;
+  width:min(100%,720px);max-width:720px;height:min(88vh,900px);height:min(88dvh,900px);
+  min-height:240px;margin:0 auto;background:#fff;border:0;border-left:1px solid var(--line);
+  border-right:1px solid var(--line);border-radius:22px 22px 0 0;overflow:hidden;
+  box-shadow:0 -12px 48px rgba(20,20,43,.22);transform:translateY(100%);
+  animation:thread-sheet-in .28s cubic-bezier(.2,.75,.25,1) forwards;
+}
+#view-thread .thread-handle{
+  height:19px;flex:none;display:flex;align-items:center;justify-content:center;
+  background:#fff;touch-action:none;cursor:grab;
+}
+#view-thread .thread-handle span{display:block;width:38px;height:4px;border-radius:4px;background:#c9c9d5}
+#view-thread .thread-head{
+  height:52px;min-height:52px;flex:none;padding:0 14px;display:flex;
+  align-items:center;justify-content:space-between;gap:10px;background:#fff;
+}
+#view-thread .thread-head b{font-size:16px;font-weight:900}
+#view-thread .thread-close{
+  width:40px;height:40px;flex:none;font-size:28px;font-weight:400;line-height:1;
+}
+#view-thread .thread-head-spacer{width:40px;flex:none}
+#view-thread .thread-scroll{
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:0 0 14px;background:#fff;scrollbar-gutter:stable;
+}
+#view-thread .thread-composer{
+  flex:none;margin:0;padding:10px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--line);border-bottom:0;background:#fff;gap:10px;
+  box-shadow:0 -4px 14px rgba(20,20,43,.035);
+}
+#view-thread .thread-composer .avatar{width:40px!important;height:40px!important;flex:none}
+#view-thread .thread-composer textarea{
+  min-height:42px;height:46px;max-height:120px;padding:8px 2px;line-height:1.5;
+}
+#view-thread .thread-composer .bar{padding-top:7px}
+@keyframes thread-sheet-in{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes thread-backdrop-in{from{opacity:0}to{opacity:1}}
+@media(max-width:760px){
+  #view-thread .thread-sheet{width:100%;max-width:none;height:min(92vh,920px);height:min(92dvh,920px);border-radius:20px 20px 0 0;border-left:0;border-right:0}
+  #view-thread .thread-composer{padding-left:13px;padding-right:13px}
+}
+@media(min-width:761px){
+  #view-thread .thread-sheet{height:min(84vh,860px);height:min(84dvh,860px)}
+}
+@media(prefers-reduced-motion:reduce){
+  #view-thread .thread-sheet,#view-thread .thread-backdrop{animation:none;transform:none;opacity:1}
+}
+
 </style>
 </head>
 <body>
@@ -1122,12 +1182,22 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
       <button type="button" class="send" data-submit aria-label="送信"><svg class="i" style="width:20px;height:20px"><use href="#send"/></svg></button></div>
   </div>
 </section>
-<section class="view" id="view-thread">
-  <div class="feedcol" style="background:#fff">
-    <div class="feedhead" style="display:flex;align-items:center;gap:8px;padding:8px 12px"><button class="iconbtn" id="tback" aria-label="戻る"><svg class="i" style="transform:rotate(90deg)"><use href="#chev"/></svg></button><b style="font-size:18px">投稿</b></div>
-    <div class="feedscroll"><div id="troot"></div>
-      <div class="composer"><span id="tav"></span><div class="box"><textarea id="rtext" maxlength="200" placeholder="返信を投稿"></textarea><div class="bar"><span></span><button class="btn" id="rbtn" disabled>返信</button></div></div></div>
-      <div id="rlist"></div></div>
+<section class="view" id="view-thread" aria-hidden="true">
+  <button class="thread-backdrop" id="thread-backdrop" type="button" aria-label="返信画面を閉じる" tabindex="-1"></button>
+  <div class="feedcol thread-sheet" role="dialog" aria-modal="true" aria-labelledby="thread-title">
+    <div class="thread-handle" id="thread-handle" aria-hidden="true"><span></span></div>
+    <div class="feedhead thread-head">
+      <button class="iconbtn thread-close" id="tback" type="button" aria-label="返信画面を閉じる">×</button>
+      <b id="thread-title">返信</b>
+      <span class="thread-head-spacer" aria-hidden="true"></span>
+    </div>
+    <div class="feedscroll thread-scroll"><div id="troot"></div><div id="rlist"></div></div>
+    <div class="composer thread-composer">
+      <span id="tav"></span>
+      <div class="box"><textarea id="rtext" maxlength="200" placeholder="返信を投稿" aria-label="返信を入力"></textarea>
+        <div class="bar"><span></span><button class="btn" id="rbtn" disabled>返信</button></div>
+      </div>
+    </div>
   </div>
 </section>
 <section class="view" id="view-notif">
@@ -2401,6 +2471,7 @@ $('#storydelete').onclick=async()=>{
 };
 
 let tid=null,lastView='home',viewHandle=null,replyParentId=null;
+let threadPanelHistoryPushed=false,threadReturnFocus=null;
 let workspaceReturnView='home',workspaceNavRoute='home',workspacePageSequence=0;
 function openPostEditor(post){
   if(REMOTE){toast('投稿編集のAPI対応は後の工程で追加します');return}
@@ -2478,7 +2549,39 @@ function postEl(p,full){
   }
   b.appendChild(ac);const A=av(p.name,48,p.avatar);A.onclick=()=>openUser(p.handle);a.append(A,b);return a;
 }
-function openThread(id){tid=id;replyParentId=null;$('#rtext').placeholder='返信を投稿';go('thread')}
+function openThread(id){
+  tid=id;replyParentId=null;$('#rtext').placeholder='返信を投稿';
+  const panel=$('#view-thread');
+  if(!panel.classList.contains('open')){
+    const active=$('.view.active');
+    if(active&&active!==panel)lastView=active.id.slice(5);
+    threadReturnFocus=document.activeElement;
+    panel.classList.add('open');panel.setAttribute('aria-hidden','false');
+    if(!threadPanelHistoryPushed){
+      try{
+        const state=history.state&&typeof history.state==='object'?history.state:{};
+        history.pushState({...state,kuroThreadPanel:true},'');
+        threadPanelHistoryPushed=true;
+      }catch(error){console.warn('返信画面の履歴登録に失敗しました',error)}
+    }
+  }
+  document.body.classList.add('thread-open');
+  $('#rlist').replaceChildren(h('div','hint','返信を読み込み中...'));
+  loadThread();
+}
+function closeThreadPanel(fromPopstate=false){
+  const panel=$('#view-thread');
+  if(!panel.classList.contains('open'))return false;
+  panel.classList.remove('open');panel.setAttribute('aria-hidden','true');
+  document.body.classList.remove('thread-open');threadLoadRequestId++;
+  const shouldGoBack=threadPanelHistoryPushed;threadPanelHistoryPushed=false;
+  if(shouldGoBack&&!fromPopstate){try{history.back()}catch(error){console.warn('返信画面の履歴を戻せませんでした',error)}}
+  const focusTarget=threadReturnFocus;threadReturnFocus=null;
+  if(focusTarget&&focusTarget.isConnected&&typeof focusTarget.focus==='function'){
+    try{focusTarget.focus({preventScroll:true})}catch(error){focusTarget.focus()}
+  }
+  return true;
+}
 function openUser(hd){viewHandle=hd===ME.handle?null:hd;go('profile')}
 async function renderReplyBranches(replies,container,depth,ancestors,budget){
   if(depth>4||!Array.isArray(replies))return;
@@ -2500,13 +2603,22 @@ async function loadThread(){
   const requestId=++threadLoadRequestId,postId=String(tid||'');
   try{
     const r=await API.post(postId);
-    if(requestId!==threadLoadRequestId||String(tid||'')!==postId||!$('#view-thread').classList.contains('active'))return;
+    if(requestId!==threadLoadRequestId||String(tid||'')!==postId||!$('#view-thread').classList.contains('open'))return;
     $('#troot').replaceChildren(postEl(r.post,true));$('#tav').replaceChildren(av(ME.name,48,ME.avatar));
     const l=$('#rlist');l.innerHTML='';
     await renderReplyBranches(r.replies||[],l,0,new Set([postId]),{count:0});
   }catch(error){if(requestId===threadLoadRequestId){console.warn('スレッドの読み込みに失敗しました',error);$('#rlist').replaceChildren(h('div','hint','返信を読み込めませんでした。再度お試しください'))}}
 }
-$('#tback').onclick=()=>go(lastView);
+$('#tback').onclick=()=>closeThreadPanel();
+$('#thread-backdrop').onclick=()=>closeThreadPanel();
+window.addEventListener('popstate',()=>{if(threadPanelHistoryPushed)closeThreadPanel(true)});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('#view-thread').classList.contains('open')){event.preventDefault();closeThreadPanel()}});
+(()=>{
+  const handle=$('#thread-handle');let startY=null;
+  handle.addEventListener('pointerdown',event=>{startY=event.clientY;try{handle.setPointerCapture(event.pointerId)}catch(error){}});
+  handle.addEventListener('pointerup',event=>{if(startY!==null&&event.clientY-startY>70)closeThreadPanel();startY=null});
+  handle.addEventListener('pointercancel',()=>{startY=null});
+})();
 $('#rtext').addEventListener('input',e=>{$('#rbtn').disabled=!e.target.value.trim()});
 $('#rbtn').onclick=async()=>{const t=$('#rtext'),text=t.value.trim(),button=$('#rbtn');if(!text||!tid||button.disabled)return;const parent=replyParentId||tid;button.disabled=true;try{await API.createPost({text,parent});t.value='';replyParentId=null;t.placeholder='返信を投稿';await loadThread()}catch(error){console.error('投稿への返信に失敗しました',error);toast(error.message||'返信を投稿できませんでした')}finally{button.disabled=!t.value.trim()}};
 let savedCollectionFilter='';
