@@ -87,7 +87,8 @@ test("unknown unauthenticated API routes are not exposed",async()=>{
 });
 test("GET /me reads the canonical Supabase public.profiles row without D1 profile storage",async t=>{
  const calls=mockSupabase(t);
- const response=await worker.fetch(new Request("https://example.test/api/me",{headers:{authorization:"Bearer verified-access-token"}}),{SUPABASE_URL,SUPABASE_ANON_KEY});
+ const communityDb=new FakeD1({firstValue:sql=>sql.includes("community_system_state")?{key:"official_community_members_v1"}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/me",{headers:{authorization:"Bearer verified-access-token"}}),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb});
  assert.equal(response.status,200);
  const data=await response.json();
  assert.equal(data.id,USER_ID);
@@ -224,11 +225,11 @@ test("GET /conversations/:id/messages uses current Supabase profile, not stale m
  });
  assert.equal(response.status,200);
  const data=await response.json();
- assert.equal(data[0].name,"正しい相手の名前");
- assert.equal(data[0].handle,"peer_user");
- assert.equal(data[0].avatar,"https://example.test/avatar.png");
- assert.equal(data[0].bio,"Supabaseから取得した自己紹介");
- assert.equal(data[0].replyTo.id,"reply-1");
+ assert.equal(data.items[0].name,"正しい相手の名前");
+ assert.equal(data.items[0].handle,"peer_user");
+ assert.equal(data.items[0].avatar,"https://example.test/avatar.png");
+ assert.equal(data.items[0].bio,"Supabaseから取得した自己紹介");
+ assert.equal(data.items[0].replyTo.id,"reply-1");
 });
 
 test("POST /conversations/group resolves usernames through Supabase with the access token",async t=>{
@@ -431,7 +432,7 @@ test("Supabase Auth requests are proxied through the Cloudflare Worker",async t=
  assert.equal(captured.url.pathname,"/auth/v1/signup");
  assert.equal(captured.init.headers.get("apikey"),SUPABASE_ANON_KEY);
  assert.equal(captured.init.headers.get("authorization"),null);
- assert.equal(captured.init.headers.get("origin"),"https://kurolab.cc.cd");
+ assert.equal(captured.init.headers.get("origin"),"https://kurosns.cc.cd");
  assert.deepEqual(await response.json(),{session:{access_token:"proxy-token"}});
 });
 
