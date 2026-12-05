@@ -215,11 +215,16 @@ test("GET /posts hydrates each author from Supabase instead of D1 payload",async
 
 test("GET /users/:handle counts only top-level posts from the posts database",async t=>{
  mockSupabaseProfiles(t);
+ const socialQueries=[];
  const socialDb=new FakeD1({
-  firstValue:sql=>sql.includes("COUNT(*)")?{followers:4,following:5}:null
+  firstValue:sql=>{socialQueries.push(sql);return sql.includes("COUNT(*)")?{followers:4,following:5}:null;}
  });
+ let postCountSql="",postCountArgs=[];
  const postsDb=new FakeD1({
-  firstValue:sql=>sql.includes("COUNT(*)")&&sql.includes("FROM posts")?{posts:3}:null
+  firstValue:(sql,args)=>{
+   if(sql.includes("COUNT(*)")&&sql.includes("FROM posts")){postCountSql=sql;postCountArgs=args;return{posts:3};}
+   return null;
+  }
  });
  const response=await worker.fetch(new Request("https://example.test/api/users/peer_user",{
   headers:{authorization:"Bearer verified-access-token"}
@@ -229,11 +234,9 @@ test("GET /users/:handle counts only top-level posts from the posts database",as
  assert.equal(data.posts,3);
  assert.equal(data.followers,4);
  assert.equal(data.following,5);
- const postCountQuery=postsDb.calls.find(call=>call.sql.includes("COUNT(*)")&&call.sql.includes("FROM posts"));
- assert.ok(postCountQuery);
- assert.match(postCountQuery.sql,/parent_id IS NULL/);
- assert.deepEqual(postCountQuery.args,[PEER_ID]);
- assert.equal(socialDb.calls.some(call=>call.sql.includes("FROM posts")),false);
+ assert.match(postCountSql,/parent_id IS NULL/);
+ assert.deepEqual(postCountArgs,[PEER_ID]);
+ assert.equal(socialQueries.some(sql=>sql.includes("FROM posts")),false);
 });
 
 test("GET /conversations/:id/messages uses current Supabase profile, not stale message payload",async t=>{
