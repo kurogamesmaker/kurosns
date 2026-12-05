@@ -434,6 +434,26 @@ async function route(request,env,u){
  if(p==="/notifications/read"&&m==="POST"){await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL",now(),u.id));return json({ok:true});}
  x=p.match(/^\/users\/([^/]+)$/);
  if(x&&m==="GET"){const target=await resolveUserId(env,x[1],u._accessToken);if(!target)return bad("ユーザーが見つかりません",404);if(await blocked(env,u.id,target))return bad("ブロック中のユーザーです",403);const row=await getSupabaseProfile(env,u._accessToken,target);if(!row)return bad("ユーザーが見つかりません",404);const person=profileFromRow(row);const counts=await first(stmt(env.DB_SOCIAL,"SELECT (SELECT COUNT(*) FROM follows WHERE followed_id=?) AS followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?) AS following,(SELECT COUNT(*) FROM posts WHERE author_id=?) AS posts",target,target,target));const relation=!!await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));return json({...person,followers:counts.followers,following:counts.following,posts:counts.posts,isMe:target===u.id,isFollowing:relation});}
+ x=p.match(/^\/users\/([^/]+)\/(followers|following)$/);
+ if(x&&m==="GET"){
+  const target=await resolveUserId(env,x[1],u._accessToken);
+  if(!target)return bad("ユーザーが見つかりません",404);
+  if(await blocked(env,u.id,target))return bad("ブロック中のユーザーです",403);
+  const isFollowers=x[2]==="followers";
+  const rows=await all(stmt(env.DB_SOCIAL,
+   isFollowers
+    ? "SELECT follower_id AS user_id FROM follows WHERE followed_id=? ORDER BY created_at DESC LIMIT 100"
+    : "SELECT followed_id AS user_id FROM follows WHERE follower_id=? ORDER BY created_at DESC LIMIT 100",
+   target
+  ));
+  const visibleIds=[];
+  for(const row of rows){
+   const personId=String(row.user_id||"");
+   if(personId&&personId!==u.id&&!await blocked(env,u.id,personId))visibleIds.push(personId);
+  }
+  const people=await getSupabaseProfiles(env,u._accessToken,visibleIds);
+  return json(visibleIds.map(personId=>people.get(personId)).filter(Boolean).map(profileFromRow));
+ }
  x=p.match(/^\/users\/([^/]+)\/follow$/);
  if(x&&(m==="PUT"||m==="DELETE")){const target=await resolveUserId(env,x[1],u._accessToken);if(!target)return bad("ユーザーが見つかりません",404);if(target===u.id)return bad("自分自身はフォローできません");if(await blocked(env,u.id,target))return bad("ブロック関係があるため操作できません",403);if(m==="PUT"){await run(stmt(env.DB_SOCIAL,"INSERT OR IGNORE INTO follows(follower_id,followed_id,created_at) VALUES(?,?,?)",u.id,target,now()));await notify(env,target,u.id,"follow","新しいフォローがあります");}else await run(stmt(env.DB_SOCIAL,"DELETE FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));return json({ok:true});}
  if(p==="/users"&&m==="GET"){
