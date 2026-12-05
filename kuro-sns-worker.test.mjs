@@ -319,6 +319,30 @@ test("POST /conversations/group resolves usernames through Supabase with the acc
  assert.equal(usernameLookup.init.headers.authorization,"Bearer verified-access-token");
 });
 
+test("PATCH /groups/:id allows any active group member to rename the group",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT role FROM group_members")?{role:"member"}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1",{
+  method:"PATCH",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({name:"メンバーが変更したグループ"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_conversations SET title=?")&&call.args[0]==="メンバーが変更したグループ"));
+});
+
+test("PATCH /groups/:id still rejects users who are not active group members",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT role FROM group_members")?null:null});
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1",{
+  method:"PATCH",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({name:"参加していないユーザー"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,403);
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_conversations SET title=?")),false);
+});
+
 function makeAuthGateEnv(){
  const hubs=new Map();
  const REALTIME={
