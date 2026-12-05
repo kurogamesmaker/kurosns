@@ -1180,7 +1180,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
     <div class="banner"><i style="left:6%;top:30%;width:120px;height:120px;border-radius:50%;background:#FFD9A8"></i><i style="left:30%;top:-30px;width:200px;height:200px;border-radius:50%;background:#4B5BFF;opacity:.9"></i><i style="right:12%;top:36px;width:140px;height:140px;border-radius:24px;background:#FFC9D9"></i></div>
     <div class="pmain">
       <div class="pav" id="pavatar"></div>
-      <div class="pactions"><button class="btn" id="editbtn">プロフィールを編集</button><button class="btn ghost" id="logoutbtn">ログアウト</button><button class="btn" id="followbtn" style="display:none"></button><button class="btn ghost" id="dmbtn" style="display:none">メッセージ</button></div>
+      <div class="pactions"><button class="btn" id="editbtn">プロフィールを編集</button><button class="btn ghost" id="logoutbtn">ログアウト</button><button class="btn" id="followbtn" style="display:none"></button><button class="btn" id="dmbtn" style="display:none" aria-label="メッセージを送る">メッセージ</button></div>
       <div class="pname" id="pname"></div><div class="pid" id="pid"></div>
       <p id="pbio" style="white-space:pre-wrap"></p><div id="plink" style="margin-top:10px;font-size:13px;color:#44445C"></div>
       <div class="pstats" id="pstats"></div><div id="prelation" class="profile-relation-info"></div>
@@ -4762,7 +4762,7 @@ async function loadProfile(options={}){
   const fb=$('#followbtn');fb.style.display=$('#dmbtn').style.display=u.isMe?'none':'';fb.textContent=u.isFollowing?'フォロー中':'フォローする';fb.className='btn'+(u.isFollowing?' ghost':'');
   fb.setAttribute('aria-pressed',String(!!u.isFollowing));
   fb.onclick=async()=>{fb.disabled=true;try{await API.follow(u.handle,!u.isFollowing);await loadProfile();await loadDiscover();await loadUsers();await badges()}catch(error){toast(error.message||'フォローを更新できませんでした')}finally{fb.disabled=false}};
-  $('#dmbtn').onclick=async()=>{const c=await API.createConv(u.handle);go('chat');selectConv(c)};
+  $('#dmbtn').onclick=async()=>{const dm=$('#dmbtn');if(dm.disabled)return;dm.disabled=true;try{const c=await API.createConv(u.handle);if(!c)throw new Error('チャットを開けませんでした');go('chat');selectConv(c)}catch(error){toast(error.message||'チャットを開けませんでした')}finally{dm.disabled=false}};
   const r=await API.feed({author:u.id});
   if(requestId!==profileLoadId||!$('#view-profile').classList.contains('active'))return;
   let relationshipCounts=null;
