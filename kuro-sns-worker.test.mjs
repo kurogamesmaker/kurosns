@@ -772,3 +772,98 @@ test("KURO SNS read-sync route rejects invalid signatures before changing D1",as
  assert.equal(response.status,401);
  assert.equal(socialDb.calls.length,0);
 });
+
+
+test("GET /stories returns active story items with Supabase author details and reaction state",async t=>{
+ mockSupabaseProfiles(t);
+ const ts=Date.now();
+ const story={id:"story-1",author_id:PEER_ID,body:"ストーリー本文",media_json:"[]",expires_at:ts+60000,created_at:ts,payload:"{}"};
+ const socialDb=new FakeD1({allRows:sql=>sql.includes("FROM stories WHERE expires_at")?[story]:[]});
+ const likesDb=new FakeD1({allRows:sql=>sql.includes("FROM story_reactions")?[{story_id:"story-1",user_id:USER_ID,reaction:"🔥"}]:[]});
+ const response=await worker.fetch(new Request("https://example.test/api/stories",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items.length,1);
+ assert.equal(data.items[0].id,"story-1");
+ assert.equal(data.items[0].name,"正しい相手の名前");
+ assert.equal(data.items[0].handle,"peer_user");
+ assert.equal(data.items[0].avatar,"https://example.test/avatar.png");
+ assert.equal(data.items[0].text,"ストーリー本文");
+ assert.deepEqual(data.items[0].reactions,{"🔥":[USER_ID]});
+});
+
+test("PUT /stories/:id/react adds a reaction and creates one notification",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT author_id FROM stories")?{author_id:PEER_ID}:null
+ });
+ const likesDb=new FakeD1({
+  allRows:sql=>sql.includes("SELECT user_id,reaction FROM story_reactions")?[{user_id:USER_ID,reaction:"🔥"}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/stories/story-1/react",{
+  method:"PUT",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({emoji:"🔥"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.deepEqual(data.reactions,{"🔥":[USER_ID]});
+ assert.ok(likesDb.calls.some(call=>call.sql.includes("INSERT INTO story_reactions")));
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"like");
+ assert.equal(JSON.parse(notification.args[5]).storyId,"story-1");
+});
+
+test("PUT /stories/:id/react toggles off the current reaction without another notification",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT author_id FROM stories")?{author_id:PEER_ID}:null
+ });
+ const likesDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT reaction FROM story_reactions")?{reaction:"🔥"}:null,
+  allRows:sql=>sql.includes("SELECT user_id,reaction FROM story_reactions")?[]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/stories/story-1/react",{
+  method:"PUT",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({emoji:"🔥"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).reactions,{});
+ assert.ok(likesDb.calls.some(call=>call.sql.includes("DELETE FROM story_reactions")));
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("INSERT INTO notifications")),false);
+});
+
+test("users cannot react to their own stories or submit unsupported story reactions",async t=>{
+ mockSupabaseProfiles(t);
+ const ownStoryDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT author_id FROM stories")?{author_id:USER_ID}:null
+ });
+ const likesDb=new FakeD1();
+ const ownResponse=await worker.fetch(new Request("https://example.test/api/stories/story-1/react",{
+  method:"PUT",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({emoji:"❤️"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:ownStoryDb,DB_LIKES:likesDb});
+ assert.equal(ownResponse.status,403);
+ assert.equal(likesDb.calls.length,0);
+ const unsupportedResponse=await worker.fetch(new Request("https://example.test/api/stories/story-1/react",{
+  method:"PUT",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({emoji:"💣"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:new FakeD1(),DB_LIKES:new FakeD1()});
+ assert.equal(unsupportedResponse.status,400);
+});
+
+test("story UI accepts the Worker items response and uses remote story reply and reaction APIs",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.match(html,/Array\.isArray\(response\?\.items\)\?response\.items:\[\]/);
+ assert.match(html,/const items=Array\.isArray\(result\)\?result:\(Array\.isArray\(result\?\.items\)\?result\.items:\[\]\)/);
+ assert.doesNotMatch(html,/if\(REMOTE\)\{toast\('ストーリー返信のAPI対応/);
+ assert.doesNotMatch(html,/if\(REMOTE\)\{toast\('ストーリーリアクションのAPI対応/);
+ assert.match(html,/toast\('ストーリーに返信しました'\)/);
+});
