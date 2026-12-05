@@ -4151,7 +4151,7 @@ async function loadNotifs(){
       if(notification.conversationId){go('chat');loadConvs().catch(error=>console.warn('DM通知からの移動に失敗しました',error))}
       else if(notification.channelId&&notification.communityId){C.cid=notification.communityId;C.chid=notification.channelId;go('community');loadChs().catch(error=>console.warn('コミュニティ通知からの移動に失敗しました',error))}
       else if(notification.postId)openThread(notification.postId);
-      else if(notification.handle)openUser(notification.handle);
+      else if(notification.handle||notification.actorHandle)openUser(notification.handle||notification.actorHandle);
     };
     const actions=h('div','notif-actions');
     if(!notification.read){const read=h('button','notif-read','既読');read.type='button';read.onclick=()=>markNotificationRead(notification);actions.appendChild(read)}
