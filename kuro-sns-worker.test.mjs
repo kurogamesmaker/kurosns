@@ -785,13 +785,13 @@ test("a user can mark only their own notification as read",async t=>{
 test("opening a conversation marks only that conversation's DM notifications as read",async t=>{
  mockSupabase(t);
  const dmDb=new FakeD1({firstValue:sql=>sql.includes("FROM direct_participants")?{allowed:1}:null});
- const socialDb=new FakeD1();
+ let update=null;
+ const socialDb=new FakeD1({allRows:(sql,args)=>{if(sql.includes("UPDATE notifications SET read_at")){update={sql,args};return[{id:"33333333-3333-4333-8333-333333333333"}]}return[]}});
  const response=await worker.fetch(new Request("https://example.test/api/conversations/conversation-1/notifications/read",{
   method:"POST",headers:{authorization:"Bearer verified-access-token"}
  }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_SOCIAL:socialDb});
  assert.equal(response.status,200);
- assert.deepEqual(await response.json(),{ok:true});
- const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.deepEqual(await response.json(),{ok:true,updated:1});
  assert.ok(update);
  assert.match(update.sql,/user_id=\? AND kind='dm' AND read_at IS NULL/);
  assert.match(update.sql,/json_valid\(payload\)=1 AND json_extract\(payload,'\$\.conversationId'\)=\?/);
@@ -803,13 +803,13 @@ test("a group member can mark only that group's DM notifications as read",async 
  mockSupabase(t);
  const dmDb=new FakeD1({firstValue:()=>null});
  const groupDb=new FakeD1({firstValue:sql=>sql.includes("FROM group_members")?{allowed:1}:null});
- const socialDb=new FakeD1({allRows:sql=>sql.includes("UPDATE notifications SET read_at")?[{id:"33333333-3333-4333-8333-333333333333"}]:[]});
+ let update=null;
+ const socialDb=new FakeD1({allRows:(sql,args)=>{if(sql.includes("UPDATE notifications SET read_at")){update={sql,args};return[{id:"33333333-3333-4333-8333-333333333333"}]}return[]}});
  const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/notifications/read",{
   method:"POST",headers:{authorization:"Bearer verified-access-token"}
  }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:groupDb,DB_SOCIAL:socialDb});
  assert.equal(response.status,200);
  assert.equal((await response.json()).updated,1);
- const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
  assert.ok(update);
  assert.match(update.sql,/kind='dm'/);
  assert.match(update.sql,/json_extract\(payload,'\$\.conversationId'\)=\?/);
