@@ -1095,7 +1095,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 </section>
 <section class="view" id="view-community">
   <aside class="rail" id="rail" aria-label="コミュニティ一覧"></aside>
-  <div class="chpanel"><div class="chhead"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><button class="row" id="cheadbtn" aria-label="コミュニティの設定" style="min-width:0"><span id="cname"></span><svg class="i" style="width:18px;height:18px;color:var(--muted)"><use href="#settings"/></svg></button><button type="button" class="post-tool" id="comm-events-shortcut">イベント</button></div></div><div class="chlist" id="chlist"></div></div>
+  <div class="chpanel"><div class="chhead"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><div class="row" id="cheadbtn" style="min-width:0"><span id="cname"></span></div><div style="display:flex;align-items:center;gap:6px"><button type="button" class="iconbtn" id="community-settings-button" aria-label="コミュニティ設定" title="コミュニティ設定" hidden><svg class="i"><use href="#settings"/></svg></button><button type="button" class="post-tool" id="comm-events-shortcut">イベント</button></div></div></div><div class="chlist" id="chlist"></div></div>
   <div class="msgpane">
     <div class="msghead"><span style="color:var(--muted);font-size:22px;font-weight:500">#</span><span id="chtitle"></span><small id="chtopic" style="display:none"></small><span style="flex:1"></span>
       <label class="search sm"><svg class="i" style="width:18px;height:18px"><use href="#search"/></svg><span class="sr">このコミュニティ内を検索</span><input type="text" id="cq" placeholder="メッセージを検索"></label>
@@ -2690,7 +2690,7 @@ let C={list:[],available:[],cid:null,chs:[],chid:null,mem:[],mq:''};
 let communityListRequestId=0,channelListRequestId=0,memberListRequestId=0,communityMessageRequestId=0,communitySearchRequestId=0,communitySendBusy=false;
 const cur=()=>C.list.find(x=>String(x.id)===String(C.cid));
 const isAdmin=c=>!!c&&(c.role==='owner'||c.role==='admin'||c.role==='moderator'||['manageChannels','manageMembers','moderateMessages'].some(permission=>typeof hasCommunityPermission==='function'&&hasCommunityPermission(c,permission)));
-const canManageCommunity=c=>!!c&&(c.role==='owner'||c.role==='admin'||(typeof hasCommunityPermission==='function'&&hasCommunityPermission(c,'manageMembers')));
+const canManageCommunity=c=>!!c&&(c.role==='owner'||c.role==='admin');
 const RL={owner:'オーナー',admin:'管理者',moderator:'モデレーター',member:'メンバー'},RK={owner:4,admin:3,moderator:2,member:1};
 function updateCommunityComposer(channel=cur()&&C.chs.find(x=>String(x.id)===String(C.chid))){
   const community=cur(),enabled=!!channel&&!!community&&hasCommunityPermission(community,'sendMessages'),input=$('#cinput');
@@ -2730,7 +2730,9 @@ function renderRail(){
 async function loadChs(){
   const community=cur(),communityId=community&&community.id,requestId=++channelListRequestId,list=$('#chlist');
   $('#cname').textContent=community?community.name:'コミュニティがありません';
-  $('#cheadbtn').disabled=!community;$('#cq').disabled=!community;$('#mtoggle').disabled=!community;list.innerHTML='';
+  $('#community-settings-button').hidden=!canManageCommunity(community);
+  $('#community-settings-button').disabled=!community;
+  $('#cq').disabled=!community;$('#mtoggle').disabled=!community;list.innerHTML='';
   if(!community){
     C.chs=[];C.chid=null;C.mem=[];renderMembers();
     list.appendChild(h('div','hint','左の＋からコミュニティを作るか、招待コードで参加できます。'));
@@ -3062,10 +3064,10 @@ function hasCommunityPermission(community,permission){
   const memberId=ME&&ME.id!=null?ME.id:community.memberId;
   return getCommunityCustomRoles(community,memberId).some(role=>role.permissions&&role.permissions[permission]===true);
 }
-function canManageChannels(community){return isAdmin(community)&&hasCommunityPermission(community,'manageChannels')}
+function canManageChannels(community){return canManageCommunity(community)}
 function openCommSettings(){
-  const c=cur();if(!c)return;
-  const isOwner=c.role==='owner',canManageRoles=isOwner||c.role==='admin',adm=canManageCommunity(c),moderate=isAdmin(c);
+  const c=cur();if(!canManageCommunity(c))return;
+  const isOwner=c.role==='owner',canManageRoles=isOwner||c.role==='admin',adm=true,moderate=true;
   openWorkspacePage(c.name+' のコミュニティ設定',(page,close)=>{
     const layout=h('div','community-settings'),nav=h('nav','community-settings-nav'),main=h('div','community-settings-main');
     page.appendChild(layout);layout.append(nav,main);
@@ -3425,8 +3427,9 @@ function openCommSettings(){
   });
   $('#workspace-description').textContent='カテゴリ別に整理されたコミュニティ管理画面です。';
 }
-$('#cheadbtn').onclick=openCommSettings;
+$('#community-settings-button').onclick=openCommSettings;
 function openChSettings(x){
+  if(!canManageCommunity(cur()))return;
   dlg('#'+x.name+' の設定',(b,close)=>{
     const n=inp(x.name,30),t=inp(x.topic,100,'このチャンネルの話題(任意)');
     const save=bx('保存','',async()=>{
