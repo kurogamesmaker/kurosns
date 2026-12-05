@@ -3756,7 +3756,7 @@ function openCommSettings(){
           }
           if(canManageRoles&&String(member.id)!==String(ME.id)&&member.role!=='owner'){
             const select=h('select','community-settings-select');
-            [['member','メンバー'],['moderator','モデレーター'],['admin','管理者']].forEach(([value,label])=>{const option=h('option',null,label);option.value=value;select.appendChild(option)});
+            [['member','メンバー'],['moderator','モデレーター'],...(c.official?[]:[['admin','管理者']])].forEach(([value,label])=>{const option=h('option',null,label);option.value=value;select.appendChild(option)});
             select.value=member.role||'member';
             select.onchange=async()=>{
               const previous=member.role;select.disabled=true;
