@@ -54,7 +54,7 @@ test("analytics dashboard is not added to community settings", () => {
 
 test("local community messages keep their author and respect moderation permissions", () => {
   assert.match(html, /chMessages:async i=>\{/);
-  assert.match(html, /const mine=m\.uid!=null\?String\(m\.uid\)===String\(d\.user\.id\):String\(m\.handle\|\|'\'\)===String\(d\.user\.handle\|\|'\''\)/);
+  assert.match(html, /const mine=m\.uid!=null\?String\(m\.uid\)===String\(d\.user\.id\):String\(m\.handle\|\|''\)===String\(d\.user\.handle\|\|''\)/);
   assert.match(html, /canDelete:mine\|\|canModerate/);
   assert.match(html, /sendChMessage:async\(i,b\)=>mut\(d=>\{const message=\{id:uid\(\),uid:d\.user\.id/);
   assert.match(html, /if\(b\.replyTo\)message\.replyTo=b\.replyTo/);
@@ -73,7 +73,8 @@ test("community settings no longer exposes audit or backup tools", () => {
 
 test("owners can create, edit and delete custom colored roles with individual permissions", () => {
   assert.match(html, /function renderRoles\(\)/);
-  assert.match(html, /オリジナルロールを作成/);
+  assert.match(html, /settingButton\('ロールを作成'/);
+  assert.match(html, /settings\.customRoles\.push/);
   assert.match(html, /type='color'/);
   assert.match(html, /role\.permissions=Object\.fromEntries/);
   assert.match(html, /settings\.customRoles=settings\.customRoles\.filter/);
@@ -122,17 +123,17 @@ test("community reaction controls can show the names of reacting members", () =>
   assert.match(html, /リアクションした人: /);
 });
 
-test("community history can be revealed in additional batches without discarding the current position", () => {
-  assert.match(html, /communityMessageDisplayCount=100/);
-  assert.match(html, /messages\.slice\(-communityMessageDisplayCount\)/);
-  assert.match(html, /loadChMsgs\(\{preserveScroll:true\}\)/);
-  assert.match(html, /過去のメッセージをさらに読み込む/);
+test("community history uses cursor pagination and preserves scroll position", () => {
+  assert.match(html, /communityMessageNext=null/);
+  assert.match(html, /if\(olderPage\)communityMessagesCache=\[\.\.\.pageItems,\.\.\.communityMessagesCache\]/);
+  assert.match(html, /loadChMsgs\(\{older:true,preserveScroll:true\}\)/);
+  assert.match(html, /過去のメッセージを読み込む/);
 });
 
-test("direct-message history can be revealed in additional batches", () => {
-  assert.match(html, /chatMessageDisplayCount=100/);
-  assert.match(html, /filtered\.slice\(-chatMessageDisplayCount\)/);
-  assert.match(html, /loadMsgs\(\{preserveScroll:true\}\)/);
+test("direct-message history uses cursor pagination", () => {
+  assert.match(html, /chatMessageNext=null/);
+  assert.match(html, /if\(olderPage\)chatMessagesCache=\[\.\.\.pageItems,\.\.\.chatMessagesCache\]/);
+  assert.match(html, /loadMsgs\(\{older:true,preserveScroll:true\}\)/);
 });
 
 test("opened community and direct-message conversations refresh periodically without replacing a stable scroll position", () => {
@@ -150,8 +151,8 @@ test("community mention notifications match the complete account handle", () => 
 
 
 test("silent direct-message refresh replaces the old message DOM before rendering changed results", () => {
-  assert.match(html, /if\(silent\)body\.innerHTML=''/);
-  assert.match(html, /lastChatMessageSignature=chatSignature/);
+  assert.match(html, /if\(!silent\)body\.innerHTML=''/);
+  assert.match(html, /body\.innerHTML='';\s*lastChatMessageKey=chatMessageKey;lastChatMessageSignature=chatSignature/);
 });
 
 
@@ -164,10 +165,10 @@ test("official community is visible to every member and an opted-out user can re
 
 
 test("community administrators can manage roles and member moderation without gaining owner-only actions", () => {
-  assert.match(html, /canManageRoles=isOwner\|\|c\.role==='admin'/);
-  assert.match(html, /if\(canManageRoles&&String\(member\.id\)!==String\(ME\.id\)/);
+  assert.match(html, /isOwner=c\.role==='owner',canManageRoles=isOwner\|\|c\.role==='admin'/);
+  assert.match(html, /if\(canManageRoles&&String\(member\.id\)!==String\(ME\.id\)&&member\.role!=='owner'\)/);
   assert.match(html, /c\.official&&!isOwner/);
-  assert.match(html, /if\(\(c\.role==='owner'\|\|c\.role==='admin'\)\)/);
+  assert.match(html, /if\(canManageRoles&&settingsHasCustomRoles\(c\)\)/);
 });
 
 
