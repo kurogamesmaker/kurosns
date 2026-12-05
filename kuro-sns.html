@@ -1606,6 +1606,7 @@ const LocalAPI={
   }),
 
   markRead:async i=>mut(d=>{(d.msgs[i]||[]).forEach(m=>{if(!m.mine&&!m.read){m.read=true;m.readAt=Date.now()}})}),
+  markDmNotificationsRead:async i=>mut(d=>{let updated=0;(d.notifs||[]).forEach(n=>{let payload=n.payload||{};if(typeof payload==="string"){try{payload=JSON.parse(payload)}catch(_){payload={}}}const kind=String(n.kind||n.type||"").toLowerCase(),target=String(payload.conversationId||payload.conversation_id||n.conversationId||"");if(kind==="dm"&&target===String(i)&&!n.read){n.read=true;updated++}});return{ok:true,updated}}),
   setConvMuted:async(i,muted)=>mut(d=>{d.mutedConversations[i]=!!muted}),
   post:async id=>{const d=db(),f=p=>{if(!p)return null;const u=p.uid===d.user.id?d.user:(d.users||[]).find(x=>x.id===p.uid)||{};return{...p,avatar:u.avatar||'',mine:p.uid===d.user.id}};return{post:f(d.posts.find(x=>x.id===id)),replies:d.posts.filter(x=>x.parent===id).map(f)}},
   user:async hd=>{const d=db();if(hd===d.user.handle)return{...d.user,posts:d.posts.filter(p=>p.uid===d.user.id&&!p.parent).length,followers:(d.followedByUser[d.user.id]||[]).length,following:(d.following||[]).length,isMe:true,isMutual:false,commonFollowing:[]};const u=(d.users||[]).find(x=>x.handle===hd);if(!u)throw new Error('ユーザーが見つかりません');if((d.blockedUsers||[]).map(String).includes(String(u.id)))throw friendly('ブロック中のユーザーのプロフィールは表示できません');const common=(d.following||[]).filter(id=>(d.followingByUser[u.id]||[]).includes(id));return{...u,posts:d.posts.filter(p=>p.uid===u.id&&!p.parent).length,followers:(d.followedByUser[u.id]||[]).length,following:(d.followingByUser[u.id]||[]).length,isFollowing:(d.following||[]).includes(u.id),isMutual:(d.following||[]).includes(u.id)&&(d.followingByUser[u.id]||[]).includes(d.user.id),commonFollowing:common.map(id=>{const person=id===d.user.id?d.user:(d.users||[]).find(x=>x.id===id);return person?{id:person.id,name:person.name,handle:person.handle}:null}).filter(Boolean),isMe:false}},
@@ -1927,7 +1928,7 @@ const RemoteAPI={
   reports:()=>R('GET','/reports'),
   updateGroupConv:(id,patch)=>R('PATCH','/groups/'+id,patch),
   leaveGroupConv:id=>R('DELETE','/groups/'+id),
-  messages:(i,cursor)=>R('GET','/conversations/'+i+'/messages?'+new URLSearchParams({limit:40,...(cursor||{})}).toString()),sendMessage:(i,b)=>R('POST','/conversations/'+i+'/messages',b),markRead:i=>R('POST','/conversations/'+i+'/read'),
+  messages:(i,cursor)=>R('GET','/conversations/'+i+'/messages?'+new URLSearchParams({limit:40,...(cursor||{})}).toString()),sendMessage:(i,b)=>R('POST','/conversations/'+i+'/messages',b),markRead:i=>R('POST','/conversations/'+i+'/read'),markDmNotificationsRead:i=>R('POST','/conversations/'+encodeURIComponent(i)+'/notifications/read'),
   setConvMuted:(id,muted)=>{const prefs=readChatPrefs();prefs[id]={...(prefs[id]||{}),muted:!!muted};writeChatPrefs(prefs);return Promise.resolve(true)},
   notifs:()=>R('GET','/notifications'),readNotif:id=>R('POST','/notifications/'+id+'/read'),readNotifs:()=>R('POST','/notifications/read'),
   trends:()=>R('GET','/trends'),post:id=>R('GET','/posts/'+id),user:async h=>{
@@ -2273,6 +2274,25 @@ function appendRealtimeNotification(notification){
   const filters=$('#notif-filters');
   NOTIFICATION_FILTERS.forEach(([value,label])=>{const button=Array.from(filters.children).find(item=>item.textContent.startsWith(label+' '));if(!button)return;const match=button.textContent.match(/(\d+)$/);if(match&&(value==='all'||value==='unread'||value===kind))button.textContent=label+' '+(Number(match[1])+1)});
 }
+let dmNotificationReadInFlight=new Map();
+async function markConversationNotificationsRead(conversationId){
+  const id=String(conversationId||'');
+  if(!id||!conv||String(conv.id)!==id||!$('#view-chat').classList.contains('active')||!$('#view-chat').classList.contains('convopen')||document.visibilityState==='hidden')return false;
+  if(typeof API.markDmNotificationsRead!=='function')return false;
+  const pending=dmNotificationReadInFlight.get(id);
+  if(pending){try{await pending}catch(_){}return false}
+  const task=(async()=>{
+    const result=await API.markDmNotificationsRead(id);
+    badgeUpdatedAt=0;
+    await badges(true);
+    if($('#view-notif').classList.contains('active'))await loadNotifs({preserveScroll:true});
+    return result;
+  })();
+  dmNotificationReadInFlight.set(id,task);
+  try{return await task}
+  catch(error){console.warn('DM通知の自動既読に失敗しました',error);return false}
+  finally{if(dmNotificationReadInFlight.get(id)===task)dmNotificationReadInFlight.delete(id)}
+}
 function appendRealtimeChatMessage(event){
   const message=event.message,conversationId=String(event.conversationId||'');
   if(!message||!message.id||!conversationId)return;
@@ -2301,6 +2321,7 @@ function appendRealtimeChatMessage(event){
   if(wasAtBottom)bottom(body);else body.scrollTop=oldTop+(body.scrollHeight-oldHeight);
   lastChatMessageKey=conversationId;lastChatMessageSignature='';
   if(typeof API.markRead==='function')API.markRead(conversationId).catch(error=>console.warn('受信メッセージの既読更新に失敗しました',error));
+  markConversationNotificationsRead(conversationId).catch(error=>console.warn('DM通知の自動既読に失敗しました',error));
 }
 function normalizeCommunityMessage(message){
   const senderId=String(message&& (message.senderId||message.sender_id||message.uid||message.authorId)||'');
@@ -2334,6 +2355,10 @@ function handleRealtimeEvent(raw){
   if(event.type==='post')insertRealtimePost(event.post);
   else if(event.type==='notification'){
     appendRealtimeNotification(event.notification);
+    const notification=event.notification||{};
+    if(String(notification.kind||notification.type||'').toLowerCase()==='dm'&&notification.conversationId){
+      markConversationNotificationsRead(notification.conversationId).catch(error=>console.warn('DM通知の自動既読に失敗しました',error));
+    }
     syncActiveData({force:true,reason:'realtime-notification'}).catch(error=>console.warn('Notification-triggered refresh failed:',error));
   }else if(event.type==='message')appendRealtimeChatMessage(event);
   else if(event.type==='community_message')appendRealtimeCommunityMessage(event);
@@ -2392,6 +2417,7 @@ addEventListener('online',()=>{
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState!=='visible')return;
   if(!es)startEvents();
+  if($('#view-chat').classList.contains('active')&&conv)markConversationNotificationsRead(conv.id).catch(error=>console.warn('DM通知の自動既読に失敗しました',error));
   syncActiveData({force:true,reason:'visible'}).catch(()=>{});
 });
 window.addEventListener('focus',()=>syncActiveData({force:true,reason:'focus'}).catch(()=>{}));
@@ -4213,7 +4239,8 @@ async function selectConv(c){
   $('#view-chat').classList.add('convopen');
   syncChatHeader();
   try{await API.markRead(c.id)}catch(error){console.warn('トークの既読更新に失敗しました',error)}
-  await Promise.all([loadMsgs(),loadConvs(),badges()]);
+  await markConversationNotificationsRead(c.id);
+  await Promise.all([loadMsgs(),loadConvs(),badges(true)]);
 }
 $('#chback').onclick=()=>$('#view-chat').classList.remove('convopen');
 let conversationListRequestId=0;
@@ -4374,6 +4401,7 @@ async function loadMsgs(options={}){
   if(silent&&chatMessageKey===lastChatMessageKey&&chatSignature===lastChatMessageSignature)return;
   if(silent&&typeof API.markRead==='function'){
     try{await API.markRead(selectedConversationId)}catch(error){console.warn('受信メッセージの既読更新に失敗しました',error)}
+    await markConversationNotificationsRead(selectedConversationId);
   }
   if(chatMessageKey!==lastChatMessageKey)chatMessageDisplayCount=100;
   body.innerHTML='';
