@@ -565,7 +565,7 @@ async function route(request,env,u){
   return json({ok:true,reactions});
  }
  if(p==="/conversations"&&m==="GET"){
-  const direct=await all(stmt(env.DB_DM,"SELECT c.* FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC",u.id));
+  const direct=await all(stmt(env.DB_DM,"SELECT c.*, (SELECT dm.body FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_body, (SELECT dm.media_json FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_media_json, (SELECT COUNT(*) FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.sender_id<>? AND dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_read_receipts rr WHERE rr.message_id=dm.id AND rr.user_id=p.user_id)) AS unread_count FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC,c.id DESC",u.id,u.id));
   const groups=await all(stmt(env.DB_GROUP,"SELECT g.* FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC",u.id));
   let peers=[];
   if(direct.length){
@@ -576,7 +576,9 @@ async function route(request,env,u){
   const profiles=await getSupabaseProfiles(env,u._accessToken,peers.map(row=>row.user_id));
   const directItems=direct.map(row=>{
    const peerId=peerByConversation.get(String(row.id)),profileRow=peerId?profiles.get(peerId):null,person=profileRow?profileFromRow(profileRow):null;
-   return{id:row.id,name:person?.name||"チャット",handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",group:false,ts:row.updated_at};
+   let media=[];try{media=JSON.parse(row.last_message_media_json||"[]")}catch{}
+   const last=String(row.last_message_body||"").trim()||(Array.isArray(media)&&media.length?"[画像]":"");
+   return{id:row.id,name:person?.name||"チャット",handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",last,unread:Number(row.unread_count||0),group:false,ts:row.updated_at};
   });
   return json([...directItems,...groups.map(row=>({id:row.id,name:row.title,group:true,avatar:row.avatar_url||"",ts:row.updated_at}))].sort((a,b)=>(b.ts||0)-(a.ts||0)));
  }
@@ -590,7 +592,10 @@ async function route(request,env,u){
   if(other===u.id)return bad("自分自身とのDMは作成できません");
   const otherProfileRow=await getSupabaseProfile(env,u._accessToken,other);
   if(!otherProfileRow)return bad("相手ユーザーのプロフィールが見つかりません",404);
-  const otherProfile=profileFromRow(otherProfileRow),cid=id(),ts=now();
+  const otherProfile=profileFromRow(otherProfileRow);
+  const existing=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE me.user_id=? AND peer.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",u.id,other));
+  if(existing)return json({id:existing.id,name:otherProfile.name,handle:otherProfile.handle,avatar:otherProfile.avatar,group:false,existing:true},200);
+  const cid=id(),ts=now();
   await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",cid,"direct",null,u.id,ts,ts,"{}"));
   await run(stmt(env.DB_DM,"INSERT INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",cid,u.id,ts,cid,other,ts));
   return json({id:cid,name:otherProfile.name,handle:otherProfile.handle,avatar:otherProfile.avatar,group:false},201);
@@ -601,21 +606,21 @@ async function route(request,env,u){
   const limit=Math.min(60,Math.max(1,Number(url.searchParams.get("limit")||40)));
   const before=String(url.searchParams.get("before")||"");
   const beforeId=String(url.searchParams.get("beforeId")||"");
-  let rows,db,table;
-  if(direct){db=env.DB_DM;table="direct_messages";}
+  let rows,db,table,receiptTable;
+  if(direct){db=env.DB_DM;table="direct_messages";receiptTable="direct_read_receipts";}
   else{
    const group=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
    if(!group)return bad("会話に参加していません",403);
-   db=env.DB_GROUP;table="group_messages";
+   db=env.DB_GROUP;table="group_messages";receiptTable="group_read_receipts";
   }
-  const sql="SELECT * FROM "+table+" WHERE "+(direct?"conversation_id":"group_id")+"=? AND deleted_at IS NULL "+(before?"AND (created_at<? OR (created_at=? AND id<?)) ":"")+"ORDER BY created_at DESC,id DESC LIMIT ?";
-  rows=before?await all(stmt(db,sql,x[1],before,before,beforeId,limit+1)):await all(stmt(db,sql,x[1],limit+1));
+  const sql="SELECT m.*, (SELECT MAX(rr.read_at) FROM "+receiptTable+" rr WHERE rr.message_id=m.id AND rr.user_id<>?) AS read_at FROM "+table+" m WHERE m."+(direct?"conversation_id":"group_id")+"=? AND m.deleted_at IS NULL "+(before?"AND (m.created_at<? OR (m.created_at=? AND m.id<?)) ":"")+"ORDER BY m.created_at DESC,m.id DESC LIMIT ?";
+  rows=before?await all(stmt(db,sql,u.id,x[1],before,before,beforeId,limit+1)):await all(stmt(db,sql,u.id,x[1],limit+1));
   const hasMore=rows.length>limit,page=rows.slice(0,limit),next=hasMore?{before:page[page.length-1].created_at,beforeId:page[page.length-1].id}:null;
   page.reverse();
   const profiles=await getSupabaseProfiles(env,u._accessToken,page.map(row=>row.sender_id));
   const items=page.map(row=>{
    const extras=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.sender_id)),person=profileRow?profileFromRow(profileRow):null;
-   return{...extras,id:row.id,uid:row.sender_id,mine:row.sender_id===u.id,name:person?.name||(row.sender_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:row.created_at,replyTo:row.reply_to||extras.replyTo||null};
+   return{...extras,id:row.id,uid:row.sender_id,mine:row.sender_id===u.id,name:person?.name||(row.sender_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:row.created_at,edited:!!row.edited_at,readAt:row.read_at||null,replyTo:row.reply_to||extras.replyTo||null};
   });
   return json({items,next});
  }
