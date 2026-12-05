@@ -449,7 +449,7 @@ async function route(request,env,u){
   const visibleIds=[];
   for(const row of rows){
    const personId=String(row.user_id||"");
-   if(personId&&personId!==u.id&&!await blocked(env,u.id,personId))visibleIds.push(personId);
+   if(personId&&!await blocked(env,u.id,personId))visibleIds.push(personId);
   }
   const people=await getSupabaseProfiles(env,u._accessToken,visibleIds);
   return json(visibleIds.map(personId=>people.get(personId)).filter(Boolean).map(profileFromRow));
