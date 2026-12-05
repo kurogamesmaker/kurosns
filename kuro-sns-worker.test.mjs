@@ -655,8 +655,8 @@ test("following a user creates a follow notification for that user",async t=>{
  assert.equal(notification.args[3],"follow");
 });
 
-test("posting in a community channel creates a community notification for members",async t=>{
- mockSupabase(t);
+test("posting in a community channel notifies members and honors @mentions",async t=>{
+ mockSupabaseProfiles(t);
  const communityDb=new FakeD1({
   firstValue:sql=>sql.includes("SELECT cm.community_id,cr.permissions_json,cc.name AS channel_name")
    ?{community_id:"community-1",permissions_json:"{}",channel_name:"雑談"}
@@ -667,12 +667,18 @@ test("posting in a community channel creates a community notification for member
  const response=await worker.fetch(new Request("https://example.test/api/channels/channel-1/messages",{
   method:"POST",
   headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
-  body:JSON.stringify({text:"コミュニティ投稿"})
+  body:JSON.stringify({text:"コミュニティ投稿 @peer_user"})
  }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_SOCIAL:socialDb});
  assert.equal(response.status,201);
- const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
- assert.ok(notification);
- assert.equal(notification.args[1],PEER_ID);
- assert.equal(notification.args[3],"community");
- assert.ok(notification.args[4].includes("#雑談"));
+ const notifications=socialDb.calls.filter(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.equal(notifications.length,2);
+ assert.ok(notifications.some(call=>call.args[1]===PEER_ID&&call.args[3]==="community"&&call.args[4].includes("#雑談")));
+ assert.ok(notifications.some(call=>call.args[1]===PEER_ID&&call.args[3]==="mention"&&call.args[4].includes("メンション")));
+});
+
+
+test("notification DM action opens the selected conversation instead of only showing the chat list",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.ok(html.includes("const target=conversations.find(item=>String(item.id)===String(notification.conversationId))"));
+ assert.ok(html.includes("if(target)await selectConv(target)"));
 });
