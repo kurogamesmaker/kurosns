@@ -1822,7 +1822,11 @@ const RemoteAPI={
   feed:o=>R('GET','/posts?'+new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([,v])=>v)))),
   createPost:b=>R('POST','/posts',b),deletePost:id=>R('DELETE','/posts/'+id),
   react:(id,k,on)=>R(on?'PUT':'DELETE','/posts/'+id+'/'+k),
-  stories:()=>R('GET','/stories'),createStory:b=>R('POST','/stories',b),deleteStory:id=>R('DELETE','/stories/'+id),
+  stories:async()=>{
+    const response=await R('GET','/stories');
+    return Array.isArray(response)?response:(Array.isArray(response?.items)?response.items:[]);
+  },
+  createStory:b=>R('POST','/stories',b),deleteStory:id=>R('DELETE','/stories/'+encodeURIComponent(id)),
   communities:()=>R('GET','/communities'),createCommunity:(n,desc)=>R('POST','/communities',{name:n,desc}),
   joinCommunity:code=>R('POST','/communities/join',{code}),joinOfficialCommunity:()=>R('POST','/communities/official/join'),updateCommunity:(id,b)=>R('PATCH','/communities/'+id,b),deleteCommunity:id=>R('DELETE','/communities/'+id),
   leaveCommunity:id=>R('POST','/communities/'+id+'/leave'),resetInvite:id=>R('POST','/communities/'+id+'/invite'),
@@ -2208,7 +2212,13 @@ async function loadStories(){
   try{
     const result=await API.stories();
     if(requestId!==storyLoadRequestId||!ME||String(ME.id)!==userId)return;
-    storyList=(Array.isArray(result)?result:[]).filter(story=>(story.expiresAt||0)>Date.now());
+    const items=Array.isArray(result)?result:(Array.isArray(result?.items)?result.items:[]);
+    storyList=items.filter(story=>story&&Number(story.expiresAt)>Date.now()).map(story=>({
+      ...story,
+      ts:Number(story.ts)||0,
+      expiresAt:Number(story.expiresAt)||0,
+      reactions:story.reactions&&typeof story.reactions==='object'&&!Array.isArray(story.reactions)?story.reactions:{}
+    }));
     loadStorySeenIds();
     renderStories();
   }catch(error){
@@ -2342,23 +2352,27 @@ function renderStoryViewer(){
 async function sendStoryReply(){
   const story=storyGroup[storyIndex],input=$('#storyreplytext'),text=input.value.trim();
   if(!story||String(story.uid)===String(ME.id)||!text)return;
-  if(REMOTE){toast('ストーリー返信のAPI対応は後の工程で追加します');return}
+  if(!story.handle){toast('相手のプロフィール情報を取得できないため返信できません');return}
   const send=$('#storyreplysend');if(send.disabled)return;send.disabled=true;
   try{
     const conversation=await API.createConv(story.handle);
     await API.sendMessage(conversation.id,{text,storyReply:{id:story.id,name:story.name,text:story.text||'',img:story.img||'',ts:story.ts}});
     input.value='';closeStoryViewer();go('chat');await selectConv(conversation);
-    toast('ストーリーに返信しました（この端末のローカル保存です）');
+    toast('ストーリーに返信しました');
   }catch(error){toast(error.message||'ストーリーに返信できませんでした')}
   finally{send.disabled=false}
 }
 $('#storyreactions').onclick=async event=>{
   const button=event.target.closest('button[data-emoji]'),story=storyGroup[storyIndex];
   if(!button||!story||String(story.uid)===String(ME.id))return;
-  if(REMOTE){toast('ストーリーリアクションのAPI対応は後の工程で追加します');return}
   button.disabled=true;
   const replyDraft=$('#storyreplytext').value;
-  try{const updated=await API.reactStory(story.id,button.dataset.emoji);story.reactions=updated.reactions||{};renderStoryViewer();$('#storyreplytext').value=replyDraft}
+  try{
+    const updated=await API.reactStory(story.id,button.dataset.emoji);
+    story.reactions=updated&&updated.reactions&&typeof updated.reactions==='object'?updated.reactions:{};
+    renderStoryViewer();
+    $('#storyreplytext').value=replyDraft;
+  }
   catch(error){toast(error.message||'リアクションできませんでした')}
   finally{button.disabled=false}
 };
