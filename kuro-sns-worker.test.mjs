@@ -195,6 +195,46 @@ test("POST /conversations resolves peer username using Supabase token and stores
 });
 
 
+test("POST /conversations reuses the existing direct conversation for the same two users",async t=>{
+ mockSupabaseProfiles(t);
+ const db=new FakeD1({firstValue:(sql)=>sql.includes("JOIN direct_participants peer")?{id:"existing-conversation"}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handle:"peer_user"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:db});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.id,"existing-conversation");
+ assert.equal(data.existing,true);
+ assert.equal(data.name,"正しい相手の名前");
+ assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO direct_conversations(")),false);
+ const lookup=db.calls.find(call=>call.sql.includes("JOIN direct_participants peer"));
+ assert.deepEqual(lookup.args,[USER_ID,PEER_ID]);
+});
+
+test("GET /conversations returns the latest direct message preview and unread count",async t=>{
+ mockSupabaseProfiles(t);
+ const dmDb=new FakeD1({allRows:sql=>{
+  if(sql.includes("FROM direct_conversations c"))return [{
+   id:"conversation-1",updated_at:900,last_message_body:"最新のDM",last_message_media_json:"[]",unread_count:2
+  }];
+  if(sql.includes("FROM direct_participants WHERE conversation_id IN"))return [{conversation_id:"conversation-1",user_id:PEER_ID}];
+  return [];
+ }});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations",{headers:{authorization:"Bearer verified-access-token"}}),{
+  SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:new FakeD1()
+ });
+ assert.equal(response.status,200);
+ const [conversation]=await response.json();
+ assert.equal(conversation.id,"conversation-1");
+ assert.equal(conversation.last,"最新のDM");
+ assert.equal(conversation.unread,2);
+ const query=dmDb.calls.find(call=>call.sql.includes("FROM direct_conversations c"));
+ assert.match(query.sql,/direct_read_receipts/);
+ assert.match(query.sql,/last_message_body/);
+});
+
 test("GET /posts hydrates each author from Supabase instead of D1 payload",async t=>{
  mockSupabaseProfiles(t);
  const post={id:"post-1",author_id:PEER_ID,parent_id:null,body:"投稿内容",media_json:"[]",payload:"{}",created_at:123};
@@ -241,7 +281,7 @@ test("GET /users/:handle counts only top-level posts from the posts database",as
 
 test("GET /conversations/:id/messages uses current Supabase profile, not stale message payload",async t=>{
  mockSupabaseProfiles(t);
- const message={id:"message-1",sender_id:PEER_ID,body:"DMの本文",media_json:"[]",created_at:456,payload:JSON.stringify({name:"古いD1表示名",handle:"stale_handle",replyTo:{id:"reply-1"}}),reply_to:null};
+ const message={id:"message-1",sender_id:PEER_ID,body:"DMの本文",media_json:"[]",created_at:456,edited_at:500,read_at:789,payload:JSON.stringify({name:"古いD1表示名",handle:"stale_handle",replyTo:{id:"reply-1"}}),reply_to:null};
  const dmDb=new FakeD1({
   allRows:sql=>sql.includes("FROM direct_messages")?[message]:[],
   firstValue:sql=>sql.includes("FROM direct_participants")?{allowed:1}:null
@@ -256,6 +296,9 @@ test("GET /conversations/:id/messages uses current Supabase profile, not stale m
  assert.equal(data.items[0].avatar,"https://example.test/avatar.png");
  assert.equal(data.items[0].bio,"Supabaseから取得した自己紹介");
  assert.equal(data.items[0].replyTo.id,"reply-1");
+ assert.equal(data.items[0].edited,true);
+ assert.equal(data.items[0].readAt,789);
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("direct_read_receipts")));
 });
 
 test("POST /conversations/group resolves usernames through Supabase with the access token",async t=>{
