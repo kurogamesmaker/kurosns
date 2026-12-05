@@ -1644,6 +1644,8 @@ const LocalAPI={
   notifs:async()=>db().notifs.slice().reverse(),
   readNotif:async id=>mut(d=>{const n=d.notifs.find(item=>String(item.id)===String(id));if(n)n.read=true}),
   readNotifs:async()=>mut(d=>{d.notifs.forEach(n=>n.read=true)}),
+  notificationSettings:async()=>{const d=db(),prototype=d.prototypes||{};return{notificationPrefs:{follow:true,mention:true,reply:true,like:false,dm:true,community:true,...(prototype.notificationPrefs||{})},mutedWords:Array.isArray(prototype.mutedWords)?prototype.mutedWords.slice(0,50):[]}},
+  saveNotificationSettings:async patch=>mut(d=>{d.prototypes=d.prototypes||{};d.prototypes.notificationPrefs={...d.prototypes.notificationPrefs,...(patch&&patch.notificationPrefs||{})};d.prototypes.mutedWords=Array.isArray(patch&&patch.mutedWords)?patch.mutedWords.slice(0,50):[];return{notificationPrefs:d.prototypes.notificationPrefs,mutedWords:d.prototypes.mutedWords}}),
   prototypeData:async()=>{const d=db();return JSON.parse(JSON.stringify(d.prototypes||{drafts:[],scheduled:[],polls:[],lists:[],events:[],mutedWords:[],notificationPrefs:{},savedCollections:[],postCollectionMap:{}}))},
   savePrototypeData:async patch=>mut(d=>{d.prototypes=d.prototypes||{};Object.entries(patch||{}).forEach(([key,value])=>{d.prototypes[key]=Array.isArray(value)?value.slice():value&&typeof value==='object'?{...value}:value});return d.prototypes}),
   upload:f=>new Promise((res,rej)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const k=Math.min(1,900/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.8))};i.onerror=()=>rej(new Error('image'));i.src=u})
@@ -1721,8 +1723,11 @@ if(supabaseAuth){
   supabaseAuth.auth.onAuthStateChange((event,session)=>{
     if(session){
       storeAuthSession(session);
-      if(ME&&es){es.close();es=null;startEvents()}
-    }else if(event==='SIGNED_OUT'){token='';try{localStorage.removeItem('kuro-sns-token')}catch(e){}}
+      if(ME){stopEvents();startEvents()}
+    }else if(event==='SIGNED_OUT'){
+      stopEvents();
+      token='';try{localStorage.removeItem('kuro-sns-token')}catch(e){}
+    }
   });
 }
 const R=async(m,p,b)=>{
@@ -1846,7 +1851,11 @@ const RemoteAPI={
   leaveGroupConv:id=>R('DELETE','/groups/'+id),
   messages:(i,cursor)=>R('GET','/conversations/'+i+'/messages?'+new URLSearchParams({limit:40,...(cursor||{})})),sendMessage:(i,b)=>R('POST','/conversations/'+i+'/messages',b),markRead:i=>R('POST','/conversations/'+i+'/read'),
   setConvMuted:(id,muted)=>{const prefs=readChatPrefs();prefs[id]={...(prefs[id]||{}),muted:!!muted};writeChatPrefs(prefs);return Promise.resolve(true)},
-  notifs:()=>R('GET','/notifications'),readNotifs:()=>R('POST','/notifications/read'),
+  notifs:()=>R('GET','/notifications'),
+  readNotif:id=>R('POST','/notifications/'+encodeURIComponent(id)+'/read'),
+  readNotifs:()=>R('POST','/notifications/read'),
+  notificationSettings:()=>R('GET','/notification-settings'),
+  saveNotificationSettings:patch=>R('PUT','/notification-settings',patch),
   trends:()=>R('GET','/trends'),post:id=>R('GET','/posts/'+id),user:async h=>{
      if(!supabaseAuth)return R('GET','/users/'+encodeURIComponent(h));
      let profile=null;
@@ -3556,7 +3565,7 @@ function loadSettingsPage(){
 
 /* ---------- 画面別の管理機能 ---------- */
 async function openFeatureModal(kind){
-  const data=await API.prototypeData();
+  const data=kind==='preferences'?await API.notificationSettings():await API.prototypeData();
   if(kind==='drafts'){
     dlg('下書き管理',(box,close)=>{
       const editor=h('textarea','tool-textarea');editor.maxLength=200;editor.placeholder='投稿文を入力...';editor.value=ta.value||'';
@@ -3709,7 +3718,7 @@ async function openFeatureModal(kind){
       const addButton=bx('追加','ghost',addWord);wordInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();addWord()}});
       box.append(sec('ミュートワード'),fld('キーワード',wordInput),row(addButton),wordCount,wordList,row(bx('キャンセル','ghost',close),bx('設定を保存','',async()=>{
         const notificationPrefs={...data.notificationPrefs};checks.forEach(([key,check])=>notificationPrefs[key]=check.checked);
-        await API.savePrototypeData({notificationPrefs,mutedWords});close();await Promise.all([loadNotifs(),badges(true)]);toast('通知設定を保存しました');
+        await API.saveNotificationSettings({notificationPrefs,mutedWords});close();await Promise.all([loadNotifs(),badges(true)]);toast('通知設定を保存しました');
       })));
       drawWords();
     },true);
@@ -4104,7 +4113,6 @@ function getNotificationKind(notification){
 }
 async function markNotificationRead(notification){
   if(!notification||notification.read)return;
-  if(REMOTE){toast('個別の既読操作はサーバーAPI対応後に利用できます');return}
   try{
     if(typeof API.readNotif==='function')await API.readNotif(notification.id);
     else await API.readNotifs();
@@ -4116,7 +4124,7 @@ let notificationLoadRequestId=0;
 async function loadNotifs(){
   const requestId=++notificationLoadRequestId,box=$('#nlist');
   try{
-    const [list,preferences]=await Promise.all([API.notifs(),REMOTE?Promise.resolve({}):API.prototypeData()]);
+    const [list,preferences]=await Promise.all([API.notifs(),API.notificationSettings()]);
     if(requestId!==notificationLoadRequestId||!$('#view-notif').classList.contains('active'))return;
     box.innerHTML='';
     const prefs=preferences.notificationPrefs||{},muted=(preferences.mutedWords||[]).map(word=>String(word).trim().toLowerCase()).filter(Boolean);
@@ -4138,7 +4146,13 @@ async function loadNotifs(){
     const avatar=h('div','avatar c5');avatar.style.cssText='width:44px;height:44px;flex:none';avatar.appendChild(ic(kind==='follow'?'user':kind==='dm'?'message':kind==='community'?'users':'bell'));
     const main=h('div','notif-main');main.append(h('span',null,notification.text||'通知'),h('small',null,ago(notification.ts)));
     const label=NOTIFICATION_FILTERS.find(item=>item[0]===kind)?.[1]||'その他';main.appendChild(h('small','notif-kind-label',label+'通知'));
-    main.onclick=async()=>{await markNotificationRead(notification);if(notification.postId)openThread(notification.postId);else if(notification.handle)openUser(notification.handle)};
+    main.onclick=async()=>{
+      await markNotificationRead(notification);
+      if(notification.conversationId){go('chat');loadConvs().catch(error=>console.warn('DM通知からの移動に失敗しました',error))}
+      else if(notification.channelId&&notification.communityId){C.cid=notification.communityId;C.chid=notification.channelId;go('community');loadChs().catch(error=>console.warn('コミュニティ通知からの移動に失敗しました',error))}
+      else if(notification.postId)openThread(notification.postId);
+      else if(notification.handle)openUser(notification.handle);
+    };
     const actions=h('div','notif-actions');
     if(!notification.read){const read=h('button','notif-read','既読');read.type='button';read.onclick=()=>markNotificationRead(notification);actions.appendChild(read)}
     else actions.appendChild(h('span','caption','既読'));
@@ -4486,14 +4500,37 @@ if(oauthLoginRoot){
     button.addEventListener('click',()=>startOAuth(button.dataset.oauthProvider));
   }
 }
-let es=null,evt;
-function startEvents(){
-  if(!REMOTE||es||!token||!ME)return;
-  const socketBase=API_BASE.startsWith('https://')?'wss://'+API_BASE.slice(8):API_BASE.startsWith('http://')?'ws://'+API_BASE.slice(7):API_BASE;
-  es=new WebSocket(socketBase+'/realtime/user:'+encodeURIComponent(ME.id),['kuro-sns','bearer.'+token]);
-  es.onmessage=()=>{clearTimeout(evt);evt=setTimeout(refreshAll,300)};
-  es.onclose=()=>{es=null};
+let es=null,evt,reconnectTimer=null,reconnectAttempts=0;
+function stopEvents(){
+  if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}
+  if(evt){clearTimeout(evt);evt=null}
+  const socket=es;es=null;
+  if(socket){socket.onclose=null;socket.onerror=null;try{socket.close()}catch(_){}}
 }
+function scheduleEventsReconnect(){
+  if(reconnectTimer||!REMOTE||!token||!ME)return;
+  const delay=Math.min(30000,1000*Math.pow(2,Math.min(reconnectAttempts,5)))+Math.floor(Math.random()*300);
+  reconnectAttempts++;
+  reconnectTimer=setTimeout(()=>{reconnectTimer=null;startEvents()},delay);
+}
+function startEvents(){
+  if(!REMOTE||es||reconnectTimer||!token||!ME)return;
+  const socketBase=API_BASE.startsWith('https://')?'wss://'+API_BASE.slice(8):API_BASE.startsWith('http://')?'ws://'+API_BASE.slice(7):API_BASE;
+  const socket=new WebSocket(socketBase+'/realtime/user:'+encodeURIComponent(ME.id),['kuro-sns','bearer.'+token]);
+  es=socket;
+  socket.onopen=()=>{if(es===socket)reconnectAttempts=0};
+  socket.onmessage=()=>{
+    if(es!==socket)return;
+    clearTimeout(evt);evt=setTimeout(refreshAll,300);
+  };
+  socket.onerror=()=>{try{socket.close()}catch(_){}};
+  socket.onclose=()=>{
+    if(es===socket)es=null;
+    scheduleEventsReconnect();
+  };
+}
+window.addEventListener('online',startEvents);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){startEvents();if(!es)refreshAll()}});
 function enter(){$('#login').hidden=true;paintMe();upd();startEvents();window.dispatchEvent(new Event('kuro-sns-ready'));go('home')}
 let themeMode='s';
 try{const savedTheme=localStorage.getItem('kuro-theme');if(['l','d','s'].includes(savedTheme))themeMode=savedTheme}catch(e){}
