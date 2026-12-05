@@ -893,3 +893,59 @@ test("scheduled cleanup deletes expired stories and their D1 reactions",async()=
  assert.ok(socialDb.calls.some(call=>call.sql.includes("DELETE FROM stories WHERE id IN")));
  assert.ok(socialDb.calls.some(call=>call.sql.includes("DELETE FROM notifications WHERE created_at<?")));
 });
+
+
+test("POST /stories stores story body, media and an exact 24-hour expiration",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/stories",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"テストストーリー",img:"https://res.cloudinary.com/example/image/upload/story.png"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.equal(data.uid,USER_ID);
+ assert.equal(data.text,"テストストーリー");
+ assert.equal(data.img,"https://res.cloudinary.com/example/image/upload/story.png");
+ assert.equal(data.expiresAt-data.ts,86400000);
+ const insert=socialDb.calls.find(call=>call.sql.includes("INSERT INTO stories("));
+ assert.ok(insert);
+ assert.equal(insert.args[1],USER_ID);
+ assert.equal(insert.args[2],"テストストーリー");
+ assert.deepEqual(JSON.parse(insert.args[3]),["https://res.cloudinary.com/example/image/upload/story.png"]);
+});
+
+test("DELETE /stories/:id removes the owner's story and its reactions",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM stories")?{author_id:USER_ID}:null});
+ const likesDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/stories/story-1",{
+  method:"DELETE",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).ok,true);
+ assert.ok(likesDb.calls.some(call=>call.sql.includes("DELETE FROM story_reactions WHERE story_id=?")));
+ assert.ok(socialDb.calls.some(call=>call.sql.includes("DELETE FROM stories WHERE id=?")));
+});
+
+test("DELETE /stories/:id rejects another user's story without deleting it",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM stories")?{author_id:PEER_ID}:null});
+ const likesDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/stories/story-1",{
+  method:"DELETE",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.equal(response.status,403);
+ assert.equal(likesDb.calls.length,0);
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("DELETE FROM stories")),false);
+});
+
+test("story upload and deletion handlers recover from API errors and prevent duplicate actions",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.ok(html.includes("uploadButton.disabled=true"));
+ assert.ok(html.includes("createButton.disabled=true"));
+ assert.ok(html.includes("toast(error.message||'ストーリーを投稿できませんでした')"));
+ assert.ok(html.includes("button.disabled=true;\n  try{\n    if(!await ask('このストーリーを削除しますか？',false))return;"));
+ assert.ok(html.includes("toast(error.message||'ストーリーを削除できませんでした')"));
+});
