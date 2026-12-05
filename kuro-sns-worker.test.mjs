@@ -640,3 +640,39 @@ test("RealtimeHub response selects the offered KURO SNS WebSocket subprotocol",(
  const source=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
  assert.match(source,/Sec-WebSocket-Protocol[^}]*kuro-sns/);
 });
+
+
+test("following a user creates a follow notification for that user",async t=>{
+ mockSupabaseProfiles(t);
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("RETURNING follower_id")?{follower_id:USER_ID}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/users/peer_user/follow",{
+  method:"PUT",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb});
+ assert.equal(response.status,200);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"follow");
+});
+
+test("posting in a community channel creates a community notification for members",async t=>{
+ mockSupabase(t);
+ const communityDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT cm.community_id,cr.permissions_json,cc.name AS channel_name")
+   ?{community_id:"community-1",permissions_json:"{}",channel_name:"雑談"}
+   :null,
+  allRows:sql=>sql.includes("SELECT m.user_id FROM community_members")?[{user_id:PEER_ID}]:[]
+ });
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/channels/channel-1/messages",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"コミュニティ投稿"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"community");
+ assert.ok(notification.args[4].includes("#雑談"));
+});
