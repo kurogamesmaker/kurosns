@@ -1414,7 +1414,7 @@ function ensureDemoData(d){
   });
   d.reports=Array.isArray(d.reports)?d.reports:[];
   d.blockedUsers=Array.isArray(d.blockedUsers)?d.blockedUsers:[];
-  const prototypeDefaults={drafts:[],scheduled:[],polls:[],lists:[],events:[],mutedWords:[],notificationPrefs:{follow:true,mention:true,reply:true,like:false,dm:true,community:true}};
+  const prototypeDefaults={drafts:[],scheduled:[],polls:[],lists:[],events:[],mutedWords:[],notificationPrefs:{follow:true,mention:true,reply:true,like:true,dm:true,community:true}};
   d.prototypes=d.prototypes&&typeof d.prototypes==='object'?d.prototypes:{};
   Object.keys(prototypeDefaults).forEach(key=>{if(d.prototypes[key]==null)d.prototypes[key]=prototypeDefaults[key]});
   ['drafts','scheduled','polls','lists','events','mutedWords'].forEach(key=>{if(!Array.isArray(d.prototypes[key]))d.prototypes[key]=[]});
@@ -1644,7 +1644,7 @@ const LocalAPI={
   notifs:async()=>db().notifs.slice().reverse(),
   readNotif:async id=>mut(d=>{const n=d.notifs.find(item=>String(item.id)===String(id));if(n)n.read=true}),
   readNotifs:async()=>mut(d=>{d.notifs.forEach(n=>n.read=true)}),
-  notificationSettings:async()=>{const d=db(),prototype=d.prototypes||{};return{notificationPrefs:{follow:true,mention:true,reply:true,like:false,dm:true,community:true,...(prototype.notificationPrefs||{})},mutedWords:Array.isArray(prototype.mutedWords)?prototype.mutedWords.slice(0,50):[]}},
+  notificationSettings:async()=>{const d=db(),prototype=d.prototypes||{};return{notificationPrefs:{follow:true,mention:true,reply:true,like:true,dm:true,community:true,...(prototype.notificationPrefs||{})},mutedWords:Array.isArray(prototype.mutedWords)?prototype.mutedWords.slice(0,50):[]}},
   saveNotificationSettings:async patch=>mut(d=>{d.prototypes=d.prototypes||{};d.prototypes.notificationPrefs={...d.prototypes.notificationPrefs,...(patch&&patch.notificationPrefs||{})};d.prototypes.mutedWords=Array.isArray(patch&&patch.mutedWords)?patch.mutedWords.slice(0,50):[];return{notificationPrefs:d.prototypes.notificationPrefs,mutedWords:d.prototypes.mutedWords}}),
   prototypeData:async()=>{const d=db();return JSON.parse(JSON.stringify(d.prototypes||{drafts:[],scheduled:[],polls:[],lists:[],events:[],mutedWords:[],notificationPrefs:{},savedCollections:[],postCollectionMap:{}}))},
   savePrototypeData:async patch=>mut(d=>{d.prototypes=d.prototypes||{};Object.entries(patch||{}).forEach(([key,value])=>{d.prototypes[key]=Array.isArray(value)?value.slice():value&&typeof value==='object'?{...value}:value});return d.prototypes}),
