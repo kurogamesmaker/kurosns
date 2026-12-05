@@ -671,7 +671,7 @@ async function route(request,env,u){
   const group=env.DB_GROUP?await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id)):null;
   if(!direct&&!group)return bad("会話に参加していません",403);
   if(!env.DB_SOCIAL)return bad("通知データベースに接続できません",503);
-  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND kind='dm' AND read_at IS NULL AND json_extract(payload,'$.conversationId')=?",now(),u.id,x[1]));
+  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND kind='dm' AND read_at IS NULL AND json_valid(payload)=1 AND json_extract(payload,'$.conversationId')=?",now(),u.id,x[1]));
   return json({ok:true});
  }
  if(p==="/groups"&&m==="POST"){const b=await body(request),gid=id(),ts=now();await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?)",gid,String(b.name||"グループ").slice(0,40),u.id,ts,ts));await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"owner",ts));for(const member of (b.userIds||[]).map(String).filter(v=>v!==u.id).slice(0,99))await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));return json({id:gid,name:b.name,group:true},201);}
