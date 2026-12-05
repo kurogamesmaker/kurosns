@@ -926,14 +926,17 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 
 /* ===== Inline post replies ===== */
 .inline-thread{
-  display:flex;flex-direction:column;gap:6px;min-width:0;width:100%;
-  margin:8px 0 2px;padding:8px 10px 9px;border:1px solid var(--line);
-  border-radius:12px;background:var(--surface, #fafaff);
-  max-height:min(310px,42vh);overflow:hidden;
+  display:flex!important;flex-direction:column!important;gap:6px!important;
+  min-width:0!important;width:100%!important;box-sizing:border-box!important;
+  margin:8px 0 2px!important;padding:8px 10px!important;
+  border:1px solid var(--line)!important;border-radius:12px!important;
+  background:#fafaff!important;
+  height:auto!important;max-height:220px!important;overflow-y:auto!important;
+  overflow-x:hidden!important;overscroll-behavior:contain;
 }
 .inline-replies-list{
   display:flex;flex-direction:column;gap:0;min-width:0;
-  max-height:205px;overflow-y:auto;overscroll-behavior:contain;
+  max-height:none;overflow:visible;overscroll-behavior:contain;
   scrollbar-width:thin;padding-right:3px;
 }
 .inline-reply-branch{
@@ -984,8 +987,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 .inline-reply-cancel[hidden]{display:none}
 .inline-thread .reply-load-error{padding:8px 2px;color:var(--muted);font-size:11px}
 @media(max-width:760px){
-  .inline-thread{margin-top:7px;padding:7px 8px 8px;max-height:min(280px,45vh)}
-  .inline-replies-list{max-height:175px}
+  .inline-thread{margin-top:7px!important;padding:7px 8px!important;max-height:190px!important}
   .inline-reply-branch{margin-left:3px;padding-left:8px}
   .inline-nested-replies{margin-left:8px;padding-left:7px}
   .inline-reply-post>.avatar{width:29px!important;height:29px!important}
@@ -2716,6 +2718,8 @@ async function openInlineReplies(post,card){
   activeInlineRootId=String(post.id);
   const actions=card.querySelector('.actions');if(!actions)return;
   const area=h('section','inline-thread');area.dataset.rootId=String(post.id);
+  area.style.cssText='display:flex;flex-direction:column;box-sizing:border-box;width:100%;max-height:220px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin:8px 0 2px;background:#fafaff';
+  if(window.matchMedia('(max-width:760px)').matches)area.style.maxHeight='190px';
   area.setAttribute('aria-label','投稿への返信');
   actions.insertAdjacentElement('afterend',area);
   await populateInlineReplyArea(post,card,area,requestId);
