@@ -592,6 +592,14 @@ async function route(request,env,u){
   });
   return json([...directItems,...groups.map(row=>({id:row.id,name:row.title,group:true,avatar:row.avatar_url||"",ts:row.updated_at}))].sort((a,b)=>(b.ts||0)-(a.ts||0)));
  }
+ x=p.match(/^\/groups\/([^/]+)$/);
+ if(x&&m==="GET"){
+  const group=await first(stmt(env.DB_GROUP,"SELECT g.*,m.role AS viewer_role FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE g.id=? AND m.user_id=? AND m.left_at IS NULL",x[1],u.id));
+  if(!group)return bad("グループに参加していません",403);
+  const members=await all(stmt(env.DB_GROUP,"SELECT user_id,role,joined_at FROM group_members WHERE group_id=? AND left_at IS NULL ORDER BY CASE WHEN role='owner' THEN 0 ELSE 1 END,joined_at ASC",x[1]));
+  const profiles=await getSupabaseProfiles(env,u._accessToken,members.map(row=>row.user_id));
+  return json({id:group.id,name:group.title,group:true,createdBy:group.created_by,role:group.viewer_role,participants:members.map(row=>row.user_id),members:members.map(row=>{const profile=profiles.get(String(row.user_id)),person=profile?profileFromRow(profile):null;return{id:row.user_id,name:person?.name||"ユーザー",handle:person?.handle||"",avatar:person?.avatar||"",role:row.role,joinedAt:row.joined_at||null};})});
+ }
  if(p==="/conversations/group"&&m==="POST"){const b=await body(request),handles=Array.isArray(b.handles)?b.handles:[],memberIds=[];for(const handle of handles){const resolved=await resolveUserId(env,handle,u._accessToken);if(resolved&&resolved!==u.id&&!memberIds.includes(resolved))memberIds.push(resolved);}if(!memberIds.length)return bad("グループに追加するメンバーを選んでください");const gid=id(),ts=now(),title=String(b.name||"グループ").trim().slice(0,40)||"グループ";await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?)",gid,title,u.id,ts,ts));await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"owner",ts));for(const member of memberIds)await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));return json({id:gid,name:title,group:true,participants:[u.id,...memberIds]},201);}
  x=p.match(/^\/groups\/([^/]+)$/);
  if(x&&m==="PATCH"){const b=await body(request),member=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));if(!member||member.role!=="owner")return bad("グループ編集権限がありません",403);const title=String(b.name||"").trim().slice(0,40);if(title)await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET title=?,updated_at=? WHERE id=?",title,now(),x[1]));return json({ok:true});}
