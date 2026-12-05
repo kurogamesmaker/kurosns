@@ -427,7 +427,6 @@ async function route(request,env,u){
  }
  if(p==="/notifications"&&m==="GET"){
   const retentionCutoff=Date.now()-30*86400000;
-  await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE user_id=? AND created_at<?",u.id,retentionCutoff));
   const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 30",u.id,retentionCutoff));
   const profiles=await getSupabaseProfiles(env,u._accessToken,rows.map(row=>row.actor_id));
   return json(rows.map(row=>{const extra=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.actor_id)),actor=profileRow?profileFromRow(profileRow):null;const text=row.kind==="follow"?((actor?.name||"ユーザー")+"さんがあなたをフォローしました"):row.body;return{...extra,id:row.id,text,actorId:row.actor_id,actorName:actor?.name||"",actorHandle:actor?.handle||"",actorAvatar:actor?.avatar||"",actorBio:actor?.bio||"",ts:row.created_at,read:!!row.read_at,kind:row.kind};}));
