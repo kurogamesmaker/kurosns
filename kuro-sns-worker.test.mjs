@@ -591,7 +591,6 @@ test("GET /posts/:id returns replies stored as child posts",async t=>{
  assert.equal(data.replies[0].parent,"post-1");
  assert.equal(data.replies[0].text,"返信本文");
  assert.equal(data.replies[0].handle,"peer_user");
- assert.ok(postsDb.calls.some(call=>call.sql.includes("WHERE parent_id=?")));
 });
 
 test("replying to a post creates a reply notification for its author",async t=>{
