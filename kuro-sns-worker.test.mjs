@@ -768,7 +768,7 @@ test("opening a conversation marks only that conversation's DM notifications as 
  const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
  assert.ok(update);
  assert.match(update.sql,/user_id=\? AND kind='dm' AND read_at IS NULL/);
- assert.match(update.sql,/json_extract\(payload,'\$\.conversationId'\)=\?/);
+ assert.match(update.sql,/json_valid\(payload\)=1 AND json_extract\(payload,'\$\.conversationId'\)=\?/);
  assert.deepEqual(update.args.slice(1),[USER_ID,"conversation-1"]);
  assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")&&call.sql.includes("read_at IS NULL")&&!call.sql.includes("kind='dm'")),false);
 });
