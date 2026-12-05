@@ -1298,6 +1298,7 @@ const av=(name,px,url)=>{const e=h('div','avatar c'+(([...name].reduce((a,c)=>a+
 const tm=ts=>new Date(ts).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
 const ago=ts=>{const m=Math.floor((Date.now()-ts)/6e4);return m<1?'たった今':m<60?m+'分':m<1440?Math.floor(m/60)+'時間':new Date(ts).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})};
 const safeImg=u=>/^(https?:\/\/|data:image\/|\/)/.test(u||'')?u:'';
+const thumbnailImg=u=>{const value=safeImg(u);if(!value)return '';try{const parsed=new URL(value,location.href);if(parsed.hostname==='res.cloudinary.com'&&parsed.pathname.includes('/image/upload/'))parsed.pathname=parsed.pathname.replace('/image/upload/','/image/upload/c_limit,w_640,q_auto,f_auto/');return parsed.href}catch{return value}};
 const bottom=e=>{e.scrollTop=e.scrollHeight};
 function rich(el,t){
   const re=/(https?:\/\/[^\s<]+)|(#[^\s#@]+)|(@[A-Za-z0-9_.\u3040-\u30ff\u4e00-\u9fff]+)/g;let i=0,m;
@@ -2019,6 +2020,7 @@ let qt;$('#q').addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>{
 $('#advanced-search').onclick=()=>openFeatureModal('search');
 $('#more').onclick=()=>loadFeed(false);
 let feedRequestId=0,feedMoreBusy=false;
+$('#feed').addEventListener('scroll',()=>{const box=$('#feed');if(box.scrollHeight-box.scrollTop-box.clientHeight<520&&feed.cursor!==null&&!feedMoreBusy)loadFeed(false)},{passive:true});
 async function loadFeed(reset=true){
   if(!reset&&feedMoreBusy)return;
   if(reset)feed.cursor=null;else feedMoreBusy=true;
@@ -2384,7 +2386,7 @@ function postEl(p,full){
   const body=h('div','body');rich(body,p.text||'');
   if(!full)body.onclick=e=>{if(!e.target.closest('.lnk,a'))openThread(p.id)};
   b.append(top,body);
-  const u=safeImg(p.img);if(u){const i=h('img','pimg');i.src=u;i.loading='lazy';i.alt='添付画像';b.appendChild(i)}
+  const u=full?safeImg(p.img):thumbnailImg(p.img);if(u){const i=h('img','pimg');i.src=u;i.loading='lazy';i.alt='添付画像';b.appendChild(i)}
   const ac=h('div','actions');
   const btn=(icon,label,n,cls,fn)=>{const x=h('button','act'+(cls?' '+cls:''));x.setAttribute('aria-label',label);x.append(ic(icon));if(n!=null)x.appendChild(h('span','cnt',n));x.onclick=fn;return x};
   ac.appendChild(btn('reply','返信',p.replies||0,'',()=>{if(full){window.Kuro.setReplyParent(p.id);$('#rtext').focus()}else openThread(p.id)}));
@@ -4245,7 +4247,7 @@ async function loadProfile(){
   [['投稿',u.posts,'posts'],['フォロワー',u.followers,'followers'],['フォロー中',u.following,'following']].forEach(([l,n,key])=>{if(n==null)return;const clickable=key!=='posts'&&typeof API.relationships==='function',s=h(clickable?'button':'span',clickable?'pstat-action':'');if(clickable){s.type='button';s.onclick=()=>showRelationships(u.handle,key)}s.append(h('b',null,n),document.createTextNode(' '+l));st.appendChild(s)});
   const pb2=$('#pbody'),g=$('#grid'),listsBox=$('#profile-lists');pb2.innerHTML='';g.innerHTML='';listsBox.innerHTML='';
   r.items.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(b.ts||0)-(a.ts||0));
-  r.items.forEach(p=>{pb2.appendChild(postEl(p));const x=safeImg(p.img);if(x){const t=h('div','tile'),i=h('img');i.src=x;t.appendChild(i);g.appendChild(t)}});
+  r.items.forEach(p=>{pb2.appendChild(postEl(p));const x=thumbnailImg(p.img);if(x){const t=h('div','tile'),i=h('img');i.src=x;i.loading='lazy';t.appendChild(i);g.appendChild(t)}});
   if(!r.items.length)pb2.appendChild(h('div','hint','まだ投稿がありません'));
   if(u.isMe&&!REMOTE){
     const localData=await API.prototypeData(),head=h('div','profile-list-head'),manage=bx('リストを管理','ghost',()=>openFeatureModal('lists'));
