@@ -249,6 +249,76 @@ async function saveNotificationSettings(env,userId,value){
  await run(stmt(env.DB_SOCIAL,"INSERT INTO notification_preferences(user_id,preferences_json,muted_words_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET preferences_json=excluded.preferences_json,muted_words_json=excluded.muted_words_json,updated_at=excluded.updated_at",userId,JSON.stringify(settings.notificationPrefs),JSON.stringify(settings.mutedWords),now()));
  return settings;
 }
+const KURO_LAB_NOTIFICATION_URL="https://kurolab.cc.cd/api/kuro-sns-notifications";
+async function hmacSha256Hex(secret,value){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(value)));
+ return Array.from(signature,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+function safeHexEqual(left,right){
+ if(typeof left!=="string"||typeof right!=="string"||left.length!==right.length)return false;
+ let diff=0;for(let i=0;i<left.length;i++)diff|=left.charCodeAt(i)^right.charCodeAt(i);
+ return diff===0;
+}
+async function syncNotificationToKuroLab(env,notification,extra={}){
+ const secret=String(env.KURO_SNS_NOTIFICATION_SECRET||"");
+ if(!secret){console.warn("[kuro-sns-worker] KURO LAB notification bridge secret is not configured");return false;}
+ const type=notification.kind==="dm"?"message":notification.kind;
+ if(!["follow","like","reply","message","mention","community"].includes(type))return false;
+ const details={};
+ const fields={post_id:extra.postId||extra.post_id,comment_id:extra.commentId||extra.comment_id,parent_reply_id:extra.parentReplyId||extra.parent_reply_id,conversation_id:extra.conversationId||extra.conversation_id,story_id:extra.storyId||extra.story_id,channel_id:extra.channelId||extra.channel_id,community_id:extra.communityId||extra.community_id};
+ for(const [key,value] of Object.entries(fields))if(PROFILE_UUID.test(String(value||"")))details[key]=String(value);
+ const conversationId=PROFILE_UUID.test(String(extra.conversationId||""))?String(extra.conversationId):"";
+ const groupId=PROFILE_UUID.test(String(extra.groupId||""))?String(extra.groupId):(extra.group&&conversationId?conversationId:null);
+ const messageId=PROFILE_UUID.test(String(extra.messageId||""))?String(extra.messageId):null;
+ const payload={action:"notification",notification:{id:notification.id,recipient_id:notification.user_id,actor_id:notification.actor_id,type,created_at:new Date(notification.created_at||Date.now()).toISOString(),group_id:groupId,message_id:messageId,notification_details:details}};
+ const raw=JSON.stringify(payload),timestamp=String(Date.now());
+ let lastError=null;
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   const signature=await hmacSha256Hex(secret,timestamp+"."+raw);
+   const response=await fetch(KURO_LAB_NOTIFICATION_URL,{method:"POST",headers:{"content-type":"application/json","x-kuro-sns-timestamp":timestamp,"x-kuro-sns-signature":signature},body:raw,signal:AbortSignal.timeout(3500)});
+   if(response.ok)return true;
+   lastError=new Error("HTTP "+response.status);
+   if(response.status>=400&&response.status<500)break;
+  }catch(error){lastError=error;}
+ }
+ console.warn("[kuro-sns-worker] KURO LAB notification bridge failed",{notificationId:notification.id,error:String(lastError&&lastError.message||lastError)});
+ return false;
+}
+async function handleKuroLabReadSync(request,env){
+ if(request.method!=="POST")return bad("POST required",405);
+ const secret=String(env.KURO_SNS_NOTIFICATION_SECRET||"");
+ if(!secret)return bad("Notification bridge is not configured",503);
+ const raw=await request.text();
+ if(new TextEncoder().encode(raw).byteLength>16384)return bad("Request too large",413);
+ const timestamp=String(request.headers.get("x-kuro-sns-timestamp")||"");
+ const signature=String(request.headers.get("x-kuro-sns-signature")||"").toLowerCase();
+ const timestampNumber=Number(timestamp);
+ if(!/^[0-9]{10,16}$/.test(timestamp)||!Number.isFinite(timestampNumber)||Math.abs(Date.now()-timestampNumber)>300000)return bad("Invalid bridge timestamp",401);
+ const expected=await hmacSha256Hex(secret,timestamp+"."+raw);
+ if(!/^[a-f0-9]{64}$/.test(signature)||!safeHexEqual(signature,expected))return bad("Invalid bridge signature",401);
+ let input;
+ try{input=raw?JSON.parse(raw):{};}catch{return bad("Invalid JSON body",400);}
+ if(!input||typeof input!=="object"||Array.isArray(input))return bad("Invalid JSON body",400);
+ const db=env.DB_SOCIAL;
+ if(!db||typeof db.prepare!=="function")return bad("Notification database unavailable",503);
+ const userId=String(input.user_id||"");
+ if(!PROFILE_UUID.test(userId))return bad("Invalid notification user",400);
+ const action=String(input.action||"");
+ if(action==="read"){
+  const ids=Array.isArray(input.ids)?[...new Set(input.ids.filter(value=>PROFILE_UUID.test(String(value||""))).map(String))]:[];
+  if(!ids.length||ids.length>200)return bad("Invalid notification IDs",400);
+  const placeholders=ids.map(()=>"?").join(",");
+  await run(stmt(db,"UPDATE notifications SET read_at=? WHERE user_id=? AND id IN ("+placeholders+") AND read_at IS NULL",now(),userId,...ids));
+  return json({ok:true});
+ }
+ if(action==="read_all"){
+  await run(stmt(db,"UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL",now(),userId));
+  return json({ok:true});
+ }
+ return bad("Unsupported bridge action",400);
+}
 async function notify(env,userId,actorId,kind,text,extra={}){
  if(!userId||!actorId||userId===actorId)return null;
  if(await blocked(env,actorId,userId))return null;
@@ -256,6 +326,7 @@ async function notify(env,userId,actorId,kind,text,extra={}){
  const notification={id:id(),user_id:userId,actor_id:actorId,kind,body:text,payload:JSON.stringify(extra),created_at:now()};
  await run(stmt(env.DB_SOCIAL,"INSERT INTO notifications(id,user_id,actor_id,kind,body,payload,created_at) VALUES(?,?,?,?,?,?,?)",notification.id,userId,actorId,kind,text,notification.payload,notification.created_at));
  await broadcast(env,userId,{type:"notification",notification:{id:notification.id,kind,text,ts:notification.created_at,...extra}});
+ await syncNotificationToKuroLab(env,notification,extra);
  return notification;
 }
 async function notifyMentions(env,actor,text,extra={},skipIds=[],allowIds=null){
@@ -774,6 +845,7 @@ export default {async fetch(request,env){
   if(url.pathname==="/api/supabase-proxy"||url.pathname.startsWith("/api/supabase-proxy/"))return cors(await handleSupabaseProxy(request,env),request,env);
   if(url.pathname==="/api/auth-gate")return cors(await handleAuthGate(request,env),request,env);
   if(url.pathname==="/api/health")return cors(json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"}),request,env);
+  if(url.pathname==="/api/notifications/read-sync")return cors(await handleKuroLabReadSync(request,env),request,env);
   const publicProfileMatch=url.pathname.match(/^\/api\/public\/users\/([^/]+)$/);
   if(publicProfileMatch&&request.method==="GET"){
    const target=String(publicProfileMatch[1]||"");
