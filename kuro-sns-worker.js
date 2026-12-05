@@ -492,6 +492,7 @@ export default {async fetch(request,env){
   console.error("[kuro-sns-worker] request failed",{path:url.pathname,method:request.method,error:String(e?.message||e)});
   try{return cors(json({error:e.message||"Internal Server Error"},e.status||500),request,env);}
   catch(corsError){console.error("[kuro-sns-worker] error response failed",String(corsError?.message||corsError));return json({error:"Internal Server Error"},500);}
+ }
  },
  async scheduled(controller,env){
   const cutoff=new Date(Date.now()-30*86400000).toISOString();
