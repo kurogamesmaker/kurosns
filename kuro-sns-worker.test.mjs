@@ -535,7 +535,7 @@ test("GET and PUT /notification-settings read and persist per-user preferences",
  assert.equal(get.status,200);
  const defaults=await get.json();
  assert.equal(defaults.notificationPrefs.follow,true);
- assert.equal(defaults.notificationPrefs.like,false);
+ assert.equal(defaults.notificationPrefs.like,true);
  assert.deepEqual(defaults.mutedWords,[]);
  const put=await worker.fetch(new Request("https://example.test/api/notification-settings",{
   method:"PUT",
@@ -555,7 +555,7 @@ test("GET and PUT /notification-settings read and persist per-user preferences",
 test("liking a post creates one persisted like notification for its author",async t=>{
  mockSupabase(t);
  const postsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM posts")?{author_id:PEER_ID}:null});
- const likesDb=new FakeD1({firstValue:()=>null});
+ const likesDb=new FakeD1({firstValue:sql=>sql.includes("RETURNING user_id")?{user_id:USER_ID}:null});
  const socialDb=new FakeD1({firstValue:()=>null});
  const request=()=>new Request("https://example.test/api/posts/post-1/like",{
   method:"PUT",headers:{authorization:"Bearer verified-access-token"}
