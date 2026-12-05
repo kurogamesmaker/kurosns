@@ -705,3 +705,62 @@ test("notification DM action opens the selected conversation instead of only sho
  assert.ok(html.includes("const target=conversations.find(item=>String(item.id)===String(notification.conversationId))"));
  assert.ok(html.includes("if(target)await selectConv(target)"));
 });
+
+const BRIDGE_TEST_SECRET="kuro-sns-test-shared-secret";
+async function testHmacHex(secret,value){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const bytes=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(value)));
+ return Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+async function signedReadSyncRequest(payload,secret=BRIDGE_TEST_SECRET,timestamp=String(Date.now())){
+ const raw=JSON.stringify(payload),signature=await testHmacHex(secret,timestamp+"."+raw);
+ return new Request("https://api.kurosns.cc.cd/api/notifications/read-sync",{
+  method:"POST",headers:{"content-type":"application/json","x-kuro-sns-timestamp":timestamp,"x-kuro-sns-signature":signature},body:raw
+ });
+}
+test("KURO SNS mirrors new follow notifications to KURO LAB using the shared HMAC bridge",async t=>{
+ mockSupabaseProfiles(t);
+ const supabaseFetch=globalThis.fetch,bridgeCalls=[];
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.hostname==="kurolab.cc.cd"){
+   bridgeCalls.push({url,init});
+   return jsonResponse({ok:true,duplicate:false});
+  }
+  return supabaseFetch(input,init);
+ };
+ try{
+  const socialDb=new FakeD1({firstValue:sql=>sql.includes("RETURNING follower_id")?{follower_id:USER_ID}:null});
+  const response=await worker.fetch(new Request("https://example.test/api/users/peer_user/follow",{
+   method:"PUT",headers:{authorization:"Bearer verified-access-token"}
+  }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+  assert.equal(response.status,200);
+  assert.equal(bridgeCalls.length,1);
+  const call=bridgeCalls[0],payload=JSON.parse(call.init.body),headers=call.init.headers;
+  assert.equal(call.url.pathname,"/api/kuro-sns-notifications");
+  assert.equal(payload.action,"notification");
+  assert.equal(payload.notification.type,"follow");
+  assert.equal(payload.notification.recipient_id,PEER_ID);
+  assert.equal(payload.notification.actor_id,USER_ID);
+  assert.equal(headers["x-kuro-sns-signature"],await testHmacHex(BRIDGE_TEST_SECRET,headers["x-kuro-sns-timestamp"]+"."+call.init.body));
+ }finally{globalThis.fetch=supabaseFetch;}
+});
+test("KURO SNS read-sync route accepts signed LAB read requests without Supabase login",async()=>{
+ const socialDb=new FakeD1();
+ const request=await signedReadSyncRequest({action:"read",user_id:USER_ID,ids:[PEER_ID]});
+ const response=await worker.fetch(request,{DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,200);
+ const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.deepEqual(update.args.slice(1),[USER_ID,PEER_ID]);
+});
+test("KURO SNS read-sync route rejects invalid signatures before changing D1",async()=>{
+ const socialDb=new FakeD1();
+ const request=new Request("https://api.kurosns.cc.cd/api/notifications/read-sync",{
+  method:"POST",headers:{"content-type":"application/json","x-kuro-sns-timestamp":String(Date.now()),"x-kuro-sns-signature":"0".repeat(64)},
+  body:JSON.stringify({action:"read_all",user_id:USER_ID})
+ });
+ const response=await worker.fetch(request,{DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,401);
+ assert.equal(socialDb.calls.length,0);
+});
