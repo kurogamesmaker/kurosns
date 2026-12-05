@@ -926,10 +926,16 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 
 /* ===== Inline post replies ===== */
 .inline-thread{
-  display:flex;flex-direction:column;gap:8px;min-width:0;width:100%;
-  margin:9px 0 2px;padding:9px 0 0;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:6px;min-width:0;width:100%;
+  margin:8px 0 2px;padding:8px 10px 9px;border:1px solid var(--line);
+  border-radius:12px;background:var(--surface, #fafaff);
+  max-height:min(310px,42vh);overflow:hidden;
 }
-.inline-replies-list{display:flex;flex-direction:column;gap:0;min-width:0}
+.inline-replies-list{
+  display:flex;flex-direction:column;gap:0;min-width:0;
+  max-height:205px;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;padding-right:3px;
+}
 .inline-reply-branch{
   position:relative;min-width:0;margin:0 0 2px 5px;padding-left:11px;
   border-left:2px solid #e8e8f1;
@@ -978,7 +984,8 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 .inline-reply-cancel[hidden]{display:none}
 .inline-thread .reply-load-error{padding:8px 2px;color:var(--muted);font-size:11px}
 @media(max-width:760px){
-  .inline-thread{margin-top:7px;padding-top:7px}
+  .inline-thread{margin-top:7px;padding:7px 8px 8px;max-height:min(280px,45vh)}
+  .inline-replies-list{max-height:175px}
   .inline-reply-branch{margin-left:3px;padding-left:8px}
   .inline-nested-replies{margin-left:8px;padding-left:7px}
   .inline-reply-post>.avatar{width:29px!important;height:29px!important}
