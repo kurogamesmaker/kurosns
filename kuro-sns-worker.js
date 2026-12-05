@@ -437,19 +437,56 @@ async function route(request,env,u){
  if(p==="/stories"&&m==="GET"){
   const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM stories WHERE expires_at>? ORDER BY created_at DESC LIMIT 100",now()));
   const profiles=await getSupabaseProfiles(env,u._accessToken,rows.map(row=>row.author_id));
-  return json({items:rows.map(row=>{const extra=JSON.parse(row.payload||"{}"),person=profiles.get(String(row.author_id)),author=person?profileFromRow(person):null;return{...extra,id:row.id,uid:row.author_id,name:author?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:author?.handle||"",avatar:author?.avatar||"",bio:author?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:row.created_at,expiresAt:row.expires_at,mine:row.author_id===u.id};})});
+  const storyIds=rows.map(row=>String(row.id)).filter(Boolean);
+  const reactionRows=storyIds.length
+   ? await all(stmt(env.DB_LIKES,"SELECT story_id,user_id,reaction FROM story_reactions WHERE story_id IN ("+storyIds.map(()=>"?").join(",")+")",...storyIds))
+   : [];
+  const reactionsByStory=new Map();
+  for(const reaction of reactionRows){
+   const storyId=String(reaction.story_id),emoji=String(reaction.reaction||"❤️");
+   if(!reactionsByStory.has(storyId))reactionsByStory.set(storyId,{});
+   const grouped=reactionsByStory.get(storyId);
+   if(!Array.isArray(grouped[emoji]))grouped[emoji]=[];
+   grouped[emoji].push(String(reaction.user_id));
+  }
+  return json({items:rows.map(row=>{
+   const extra=JSON.parse(row.payload||"{}"),person=profiles.get(String(row.author_id)),author=person?profileFromRow(person):null;
+   return{...extra,id:row.id,uid:row.author_id,name:author?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:author?.handle||(row.author_id===u.id?u.handle:""),avatar:author?.avatar||(row.author_id===u.id?u.avatar:""),bio:author?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:Number(row.created_at)||0,expiresAt:Number(row.expires_at)||0,mine:row.author_id===u.id,reactions:reactionsByStory.get(String(row.id))||{}};
+  })});
  }
  if(p==="/stories"&&m==="POST"){const b=await body(request),sid=id(),ts=now();await run(stmt(env.DB_SOCIAL,"INSERT INTO stories(id,author_id,body,media_json,expires_at,created_at,payload) VALUES(?,?,?,?,?,?,?)",sid,u.id,String(b.text||"").slice(0,2000),JSON.stringify(b.img?[b.img]:[]),ts+86400000,ts,"{}"));return json({id:sid,uid:u.id,text:b.text||"",img:b.img||"",ts,expiresAt:ts+86400000,mine:true},201);}
  x=p.match(/^\/stories\/([^/]+)$/);
- if(x&&m==="DELETE"){const r=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=?",x[1]));if(!r)return bad("ストーリーが見つかりません",404);if(r.author_id!==u.id)return bad("削除権限がありません",403);await run(stmt(env.DB_SOCIAL,"DELETE FROM stories WHERE id=?",x[1]));return json({ok:true});}
+ if(x&&m==="DELETE"){
+  const story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=?",x[1]));
+  if(!story)return bad("ストーリーが見つかりません",404);
+  if(story.author_id!==u.id)return bad("削除権限がありません",403);
+  await run(stmt(env.DB_LIKES,"DELETE FROM story_reactions WHERE story_id=?",x[1]));
+  await run(stmt(env.DB_SOCIAL,"DELETE FROM stories WHERE id=?",x[1]));
+  return json({ok:true});
+ }
  x=p.match(/^\/stories\/([^/]+)\/react$/);
  if(x&&m==="PUT"){
-  const b=await body(request),story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=? AND expires_at>?",x[1],now()));
+  const b=await body(request),emoji=String(b.emoji||"❤️");
+  const choices=new Set(["❤️","😂","😮","🔥","👏"]);
+  if(!choices.has(emoji))return bad("このリアクションは利用できません",400);
+  const story=await first(stmt(env.DB_SOCIAL,"SELECT author_id FROM stories WHERE id=? AND expires_at>?",x[1],now()));
   if(!story)return bad("ストーリーが見つかりません",404);
-  const existing=await first(stmt(env.DB_LIKES,"SELECT 1 FROM story_reactions WHERE user_id=? AND story_id=?",u.id,x[1]));
-  await run(stmt(env.DB_LIKES,"INSERT INTO story_reactions(user_id,story_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,story_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at",u.id,x[1],String(b.emoji||"❤️"),now()));
-  if(!existing)await notify(env,story.author_id,u.id,"like",u.name+"さんがあなたのストーリーにリアクションしました",{storyId:x[1],handle:u.handle});
-  return json({ok:true});
+  if(String(story.author_id)===String(u.id))return bad("自分のストーリーにはリアクションできません",403);
+  const existing=await first(stmt(env.DB_LIKES,"SELECT reaction FROM story_reactions WHERE user_id=? AND story_id=?",u.id,x[1]));
+  if(existing&&String(existing.reaction)===emoji){
+   await run(stmt(env.DB_LIKES,"DELETE FROM story_reactions WHERE user_id=? AND story_id=?",u.id,x[1]));
+  }else{
+   await run(stmt(env.DB_LIKES,"INSERT INTO story_reactions(user_id,story_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,story_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at",u.id,x[1],emoji,now()));
+   if(!existing)await notify(env,story.author_id,u.id,"like",u.name+"さんがあなたのストーリーにリアクションしました",{storyId:x[1],handle:u.handle});
+  }
+  const rows=await all(stmt(env.DB_LIKES,"SELECT user_id,reaction FROM story_reactions WHERE story_id=?",x[1]));
+  const reactions={};
+  for(const row of rows){
+   const key=String(row.reaction||"❤️");
+   if(!Array.isArray(reactions[key]))reactions[key]=[];
+   reactions[key].push(String(row.user_id));
+  }
+  return json({ok:true,reactions});
  }
  if(p==="/conversations"&&m==="GET"){
   const direct=await all(stmt(env.DB_DM,"SELECT c.* FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC",u.id));
