@@ -605,18 +605,18 @@ test("thread reply composer keeps text when the request fails",()=>{
  assert.ok(handler.includes("返信を投稿できませんでした"));
 });
 
-test("thread view opens as an X-style bottom sheet without replacing the feed",()=>{
+test("post replies expand inline inside the same post card with compact nested replies",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- assert.ok(html.includes('id="view-thread" aria-hidden="true"'));
- assert.ok(html.includes('id="thread-backdrop"'));
- assert.ok(html.includes('class="feedcol thread-sheet" role="dialog" aria-modal="true"'));
- assert.ok(html.includes("#view-thread.open"));
- assert.ok(html.includes("panel.classList.add('open')"));
- assert.ok(html.includes("function closeThreadPanel(fromPopstate=false)"));
- assert.ok(html.includes("history.pushState("));
- assert.ok(html.includes("$('#thread-backdrop').onclick=()=>closeThreadPanel()"));
- assert.ok(html.includes(".thread-scroll"));
- assert.ok(html.includes(".thread-composer"));
+ assert.ok(html.includes("function openInlineReplies(post,card)"));
+ assert.ok(html.includes("function focusInlineReplyComposer(rootId,parentId,replyPost=null)"));
+ assert.ok(html.includes("async function renderInlineReplyLevel("));
+ assert.ok(html.includes("function createInlineReplyComposer("));
+ assert.ok(html.includes("inline-thread"));
+ assert.ok(html.includes("inline-reply-composer"));
+ assert.ok(html.includes("inline-reply-more"));
+ assert.ok(html.includes("openInlineReplies(p,a)"));
+ assert.ok(html.includes("await API.createPost({text,parent})"));
+ assert.doesNotMatch(html,/id="view-thread"|thread-sheet|thread-backdrop|closeThreadPanel/);
 });
 
 test("GET /posts/:id returns replies stored as child posts",async t=>{
