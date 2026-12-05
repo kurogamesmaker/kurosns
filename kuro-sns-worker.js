@@ -490,6 +490,16 @@ export default {async fetch(request,env){
   if(url.pathname==="/api/supabase-proxy"||url.pathname.startsWith("/api/supabase-proxy/"))return cors(await handleSupabaseProxy(request,env),request,env);
   if(url.pathname==="/api/auth-gate")return cors(await handleAuthGate(request,env),request,env);
   if(url.pathname==="/api/health")return cors(json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"}),request,env);
+  const publicProfileMatch=url.pathname.match(/^\/api\/public\/users\/([^/]+)$/);
+  if(publicProfileMatch&&request.method==="GET"){
+   const target=String(publicProfileMatch[1]||"");
+   if(!PROFILE_UUID.test(target))return cors(bad("ユーザーIDが正しくありません",400),request,env);
+   const counts=await first(stmt(env.DB_SOCIAL,
+    "SELECT (SELECT COUNT(*) FROM follows WHERE followed_id=?) AS followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?) AS following",
+    target,target
+   ));
+   return cors(json({followers:Number(counts?.followers||0),following:Number(counts?.following||0)}),request,env);
+  }
   const user=await auth(request,env);
   const realtime=url.pathname.match(/^\/api\/realtime\/(user|dm|group|channel):([A-Za-z0-9_-]+)$/);
   if(realtime){
