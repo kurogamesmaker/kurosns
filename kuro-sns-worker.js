@@ -880,8 +880,17 @@ export default {async fetch(request,env){
  }
  },
  async scheduled(controller,env){
-  const cutoff=Date.now()-30*86400000;
-  await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE created_at<?",cutoff));
+  const currentTime=Date.now();
+  const expiredStories=await all(stmt(env.DB_SOCIAL,"SELECT id FROM stories WHERE expires_at<=? ORDER BY expires_at ASC LIMIT 500",currentTime));
+  for(let offset=0;offset<expiredStories.length;offset+=80){
+   const ids=expiredStories.slice(offset,offset+80).map(row=>String(row.id)).filter(Boolean);
+   if(!ids.length)continue;
+   const placeholders=ids.map(()=>"?").join(",");
+   await run(stmt(env.DB_LIKES,"DELETE FROM story_reactions WHERE story_id IN ("+placeholders+")",...ids));
+   await run(stmt(env.DB_SOCIAL,"DELETE FROM stories WHERE id IN ("+placeholders+")",...ids));
+  }
+  const notificationCutoff=currentTime-30*86400000;
+  await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE created_at<?",notificationCutoff));
  }
 };
 export class RealtimeHub {
