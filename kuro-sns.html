@@ -1929,7 +1929,7 @@ const RemoteAPI={
   leaveGroupConv:id=>R('DELETE','/groups/'+id),
   messages:(i,cursor)=>R('GET','/conversations/'+i+'/messages?'+new URLSearchParams({limit:40,...(cursor||{})}).toString()),sendMessage:(i,b)=>R('POST','/conversations/'+i+'/messages',b),markRead:i=>R('POST','/conversations/'+i+'/read'),
   setConvMuted:(id,muted)=>{const prefs=readChatPrefs();prefs[id]={...(prefs[id]||{}),muted:!!muted};writeChatPrefs(prefs);return Promise.resolve(true)},
-  notifs:()=>R('GET','/notifications'),readNotifs:()=>R('POST','/notifications/read'),
+  notifs:()=>R('GET','/notifications'),readNotif:id=>R('POST','/notifications/'+id+'/read'),readNotifs:()=>R('POST','/notifications/read'),
   trends:()=>R('GET','/trends'),post:id=>R('GET','/posts/'+id),user:async h=>{
      if(!supabaseAuth)return R('GET','/users/'+encodeURIComponent(h));
      const handle=String(h||'').replace(/^@/,'').trim();
@@ -2267,7 +2267,7 @@ function appendRealtimeNotification(notification){
   else avatar.appendChild(ic(kind==='follow'?'user':kind==='dm'?'message':kind==='community'?'users':'bell'));
   const main=h('div','notif-main');main.append(h('span',null,notification.text||'通知'),h('small',null,ago(notification.ts)));
   const label=NOTIFICATION_FILTERS.find(item=>item[0]===kind)?.[1]||'その他';main.appendChild(h('small','notif-kind-label',label+'通知'));
-  main.onclick=async()=>{await markNotificationRead(notification);if(notification.postId)openThread(notification.postId);else if(notification.actorHandle)openUser(notification.actorHandle)};
+  main.onclick=async()=>{await markNotificationRead(notification);if(notification.conversationId){await openNotificationConversation(notification);return}if(notification.postId)openThread(notification.postId);else if(notification.actorHandle)openUser(notification.actorHandle)};
   const actions=h('div','notif-actions'),read=h('button','notif-read','既読');read.type='button';read.onclick=()=>markNotificationRead(notification);actions.appendChild(read);
   entry.append(avatar,main,actions,h('span','notif-unread-dot'));box.insertBefore(entry,box.firstChild);
   const filters=$('#notif-filters');
@@ -4533,13 +4533,21 @@ function getNotificationKind(notification){
 }
 async function markNotificationRead(notification){
   if(!notification||notification.read)return;
-  if(REMOTE){toast('個別の既読操作はサーバーAPI対応後に利用できます');return}
   try{
     if(typeof API.readNotif==='function')await API.readNotif(notification.id);
     else await API.readNotifs();
     notification.read=true;
     await Promise.all([loadNotifs(),badges(true)]);
   }catch(error){toast(error.message||'通知を既読にできませんでした')}
+}
+async function openNotificationConversation(notification){
+  if(!notification||!notification.conversationId)return false;
+  go('chat');
+  const conversations=await API.convs();
+  const target=conversations.find(item=>String(item.id)===String(notification.conversationId));
+  if(target)await selectConv(target);
+  else{await loadConvs();toast('この通知に対応するトークが見つかりませんでした')}
+  return !!target;
 }
 let notificationLoadRequestId=0;
 async function loadNotifs(options={}){
@@ -4569,7 +4577,7 @@ async function loadNotifs(options={}){
     const avatar=h('div','avatar c5');avatar.style.cssText='width:44px;height:44px;flex:none';avatar.appendChild(ic(kind==='follow'?'user':kind==='dm'?'message':kind==='community'?'users':'bell'));
     const main=h('div','notif-main');main.append(h('span',null,notification.text||'通知'),h('small',null,ago(notification.ts)));
     const label=NOTIFICATION_FILTERS.find(item=>item[0]===kind)?.[1]||'その他';main.appendChild(h('small','notif-kind-label',label+'通知'));
-    main.onclick=async()=>{await markNotificationRead(notification);if(notification.postId)openThread(notification.postId);else if(notification.handle)openUser(notification.handle)};
+    main.onclick=async()=>{await markNotificationRead(notification);if(notification.conversationId){await openNotificationConversation(notification);return}if(notification.postId)openThread(notification.postId);else if(notification.handle)openUser(notification.handle)};
     const actions=h('div','notif-actions');
     if(!notification.read){const read=h('button','notif-read','既読');read.type='button';read.onclick=()=>markNotificationRead(notification);actions.appendChild(read)}
     else actions.appendChild(h('span','caption','既読'));
