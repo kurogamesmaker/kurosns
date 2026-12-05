@@ -449,3 +449,78 @@ test("KURO SNS browser config contains only the Cloudflare proxy endpoint",()=>{
  assert.ok(html.includes("global:{fetch:supabaseProxyFetch}"));
  assert.ok(html.includes("API_BASE+'/supabase-proxy/functions/v1/username-auth'"));
 });
+
+
+const OFFICIAL_COMMUNITY_ID="kuro-sns-official-v1";
+const OFFICIAL_ADMIN_ID="a6ac3a0a-fe3c-4416-bda3-dc607df3be05";
+
+test("GET /communities bootstraps the official community and idempotently enrolls existing Supabase profiles",async t=>{
+ const originalFetch=globalThis.fetch,calls=[];
+ const existingProfiles=[profileRow,{id:OFFICIAL_ADMIN_ID}];
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  calls.push({url,method:init.method||"GET"});
+  if(url.pathname==="/auth/v1/user")return jsonResponse(authUser);
+  if(url.pathname==="/rest/v1/profiles"){
+   if(url.searchParams.get("select")==="id")return jsonResponse(existingProfiles);
+   if(url.searchParams.get("id")==="eq."+USER_ID)return jsonResponse([profileRow]);
+   return jsonResponse([]);
+  }
+  throw new Error("Unexpected mocked request: "+url.pathname);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const db=new FakeD1({
+  allRows:(sql,args)=>sql.includes("FROM communities c JOIN community_members")
+   ?[{id:OFFICIAL_COMMUNITY_ID,name:"KURO SNS 公式コミュニティ",description:"公式",invite_code:null,role:"member",member_count:2}]
+   :[],
+  firstValue:()=>null
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/communities",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:db});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items[0].id,OFFICIAL_COMMUNITY_ID);
+ assert.equal(data.items[0].official,true);
+ assert.equal(data.items[0].role,"member");
+ assert.deepEqual(data.available,[]);
+ const profileListRequests=calls.filter(call=>call.url.pathname==="/rest/v1/profiles"&&call.url.searchParams.get("select")==="id");
+ assert.equal(profileListRequests.length,1);
+ const enrollments=db.calls.filter(call=>call.sql.includes("INSERT OR IGNORE INTO community_members"));
+ assert.ok(enrollments.some(call=>call.args.includes(USER_ID)));
+ assert.ok(enrollments.some(call=>call.args.includes(OFFICIAL_ADMIN_ID)));
+ assert.ok(enrollments.every(call=>call.sql.includes("community_opt_outs")));
+ assert.ok(db.calls.some(call=>call.sql.includes("INSERT OR REPLACE INTO community_system_state")));
+});
+
+test("POST /communities/:officialId/leave records an opt-out and keeps the official community intact",async t=>{
+ mockSupabase(t);
+ const db=new FakeD1({firstValue:sql=>sql.includes("SELECT r.name AS role FROM community_members")?{role:"member"}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/communities/"+OFFICIAL_COMMUNITY_ID+"/leave",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{ok:true,left:true});
+ const optOut=db.calls.find(call=>call.sql.includes("INSERT OR REPLACE INTO community_opt_outs"));
+ const removeMember=db.calls.find(call=>call.sql.includes("DELETE FROM community_members"));
+ assert.ok(optOut);
+ assert.ok(removeMember);
+ assert.ok(optOut.args.includes(OFFICIAL_COMMUNITY_ID));
+ assert.ok(removeMember.args.includes(OFFICIAL_COMMUNITY_ID));
+ assert.equal(db.calls.some(call=>call.sql.includes("DELETE FROM communities")),false);
+});
+
+test("official community cannot be deleted and its administrator cannot be reassigned",async t=>{
+ mockSupabase(t);
+ const db=new FakeD1({firstValue:()=>({name:"admin"})});
+ const deniedDelete=await worker.fetch(new Request("https://example.test/api/communities/"+OFFICIAL_COMMUNITY_ID,{
+  method:"DELETE",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:db});
+ assert.equal(deniedDelete.status,403);
+ const deniedPromotion=await worker.fetch(new Request("https://example.test/api/communities/"+OFFICIAL_COMMUNITY_ID+"/members/"+PEER_ID,{
+  method:"PUT",headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({role:"admin"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:db});
+ assert.equal(deniedPromotion.status,403);
+ assert.equal(db.calls.some(call=>call.sql.includes("UPDATE community_members SET role_id")),false);
+});
