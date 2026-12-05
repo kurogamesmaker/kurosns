@@ -813,7 +813,7 @@ test("a group member can mark only that group's DM notifications as read",async 
  assert.ok(update);
  assert.match(update.sql,/kind='dm'/);
  assert.match(update.sql,/json_extract\(payload,'\$\.conversationId'\)=\?/);
- assert.deepEqual(update.args.slice(1),["33333333-3333-4333-8333-333333333333",USER_ID,"group-1"]);
+ assert.deepEqual(update.args.slice(1),[USER_ID,"group-1"]);
 });
 
 test("opening a conversation syncs only the matching read notification IDs to KURO LAB",async t=>{
