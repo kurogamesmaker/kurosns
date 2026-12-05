@@ -216,7 +216,7 @@ async function blocked(env,a,b){
  if(!a||!b||a===b)return false;
  return !!await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1",a,b,b,a));
 }
-const DEFAULT_NOTIFICATION_PREFS=Object.freeze({follow:true,mention:true,reply:true,like:false,dm:true,community:true});
+const DEFAULT_NOTIFICATION_PREFS=Object.freeze({follow:true,mention:true,reply:true,like:true,dm:true,community:true});
 function cleanNotificationSettings(preferences,mutedWords){
  const source=preferences&&typeof preferences==="object"&&!Array.isArray(preferences)?preferences:{};
  const notificationPrefs={...DEFAULT_NOTIFICATION_PREFS};
@@ -382,11 +382,8 @@ async function route(request,env,u){
    const post=await first(stmt(env.DB_POSTS,"SELECT author_id FROM posts WHERE id=?",postId));
    if(!post)return bad("投稿が見つかりません",404);
    if(m==="PUT"){
-    const existing=await first(stmt(env.DB_LIKES,"SELECT 1 FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,postId));
-    if(!existing){
-     await run(stmt(env.DB_LIKES,"INSERT OR IGNORE INTO post_reactions(user_id,post_id,reaction,created_at) VALUES(?,?,?,?)",u.id,postId,"like",now()));
-     await notify(env,post.author_id,u.id,"like",u.name+"さんがあなたの投稿にいいねしました",{postId,handle:u.handle});
-    }
+    const inserted=await first(stmt(env.DB_LIKES,"INSERT OR IGNORE INTO post_reactions(user_id,post_id,reaction,created_at) VALUES(?,?,?,?) RETURNING user_id",u.id,postId,"like",now()));
+    if(inserted)await notify(env,post.author_id,u.id,"like",u.name+"さんがあなたの投稿にいいねしました",{postId,handle:u.handle});
    }else await run(stmt(env.DB_LIKES,"DELETE FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,postId));
   }else if(kind==="repost"){
    if(m==="PUT")await run(stmt(env.DB_POSTS,"INSERT OR IGNORE INTO post_reposts(user_id,post_id,created_at) VALUES(?,?,?)",u.id,postId,now()));
@@ -424,11 +421,8 @@ async function route(request,env,u){
   const comment=await first(stmt(env.DB_COMMENTS,"SELECT author_id,post_id FROM comments WHERE id=?",x[1]));
   if(!comment)return bad("コメントが見つかりません",404);
   if(m==="PUT"){
-   const existing=await first(stmt(env.DB_LIKES,"SELECT 1 FROM comment_reactions WHERE user_id=? AND comment_id=? AND reaction='like'",u.id,x[1]));
-   if(!existing){
-    await run(stmt(env.DB_LIKES,"INSERT OR IGNORE INTO comment_reactions(user_id,comment_id,reaction,created_at) VALUES(?,?,?,?)",u.id,x[1],"like",now()));
-    await notify(env,comment.author_id,u.id,"like",u.name+"さんがあなたの返信にいいねしました",{postId:comment.post_id,commentId:x[1],handle:u.handle});
-   }
+   const inserted=await first(stmt(env.DB_LIKES,"INSERT OR IGNORE INTO comment_reactions(user_id,comment_id,reaction,created_at) VALUES(?,?,?,?) RETURNING user_id",u.id,x[1],"like",now()));
+   if(inserted)await notify(env,comment.author_id,u.id,"like",u.name+"さんがあなたの返信にいいねしました",{postId:comment.post_id,commentId:x[1],handle:u.handle});
   }else await run(stmt(env.DB_LIKES,"DELETE FROM comment_reactions WHERE user_id=? AND comment_id=? AND reaction='like'",u.id,x[1]));
   return json({ok:true});
  }
@@ -692,7 +686,7 @@ async function route(request,env,u){
   return json(visibleIds.map(personId=>people.get(personId)).filter(Boolean).map(profileFromRow));
  }
  x=p.match(/^\/users\/([^/]+)\/follow$/);
- if(x&&(m==="PUT"||m==="DELETE")){const target=await resolveUserId(env,x[1],u._accessToken);if(!target)return bad("ユーザーが見つかりません",404);if(target===u.id)return bad("自分自身はフォローできません");if(await blocked(env,u.id,target))return bad("ブロック関係があるため操作できません",403);if(m==="PUT"){await run(stmt(env.DB_SOCIAL,"INSERT OR IGNORE INTO follows(follower_id,followed_id,created_at) VALUES(?,?,?)",u.id,target,now()));await notify(env,target,u.id,"follow","新しいフォローがあります");}else await run(stmt(env.DB_SOCIAL,"DELETE FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));return json({ok:true});}
+ if(x&&(m==="PUT"||m==="DELETE")){const target=await resolveUserId(env,x[1],u._accessToken);if(!target)return bad("ユーザーが見つかりません",404);if(target===u.id)return bad("自分自身はフォローできません");if(await blocked(env,u.id,target))return bad("ブロック関係があるため操作できません",403);if(m==="PUT"){const inserted=await first(stmt(env.DB_SOCIAL,"INSERT OR IGNORE INTO follows(follower_id,followed_id,created_at) VALUES(?,?,?) RETURNING follower_id",u.id,target,now()));if(inserted)await notify(env,target,u.id,"follow","新しいフォローがあります");}else await run(stmt(env.DB_SOCIAL,"DELETE FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));return json({ok:true});}
  if(p==="/users"&&m==="GET"){
   const rawQuery=String(url.searchParams.get("q")||"").trim().slice(0,80);
   const safeQuery=rawQuery.replace(/[^\p{L}\p{N}_ -]/gu," ").replace(/\s+/g," ").trim();
