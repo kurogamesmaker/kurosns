@@ -1834,7 +1834,38 @@ const RemoteAPI={
      let base=null;
      try{base=await R('GET','/users/'+encodeURIComponent(h))}catch(error){if(!profile)throw error}
      return profile?mapSupabaseProfile(profile,base||{id:profile.id,handle:profile.username}):base;
-   },follow:(h,on)=>R(on?'PUT':'DELETE','/users/'+encodeURIComponent(h)+'/follow'),users:q=>R('GET','/users?q='+encodeURIComponent(q||'')),
+   },
+  relationships:async h=>{
+    const profileHandle=String(h||'').replace(/^@/,'').trim();
+    if(!profileHandle)throw new Error('ユーザーIDを確認してください');
+    const endpoint='/users/'+encodeURIComponent(profileHandle);
+    const [rawFollowers,rawFollowing]=await Promise.all([
+      R('GET',endpoint+'/followers'),
+      R('GET',endpoint+'/following')
+    ]);
+    const normalize=rows=>(Array.isArray(rows)?rows:[]).filter(person=>person&&person.id!=null).map(person=>({
+      ...person,
+      handle:String(person.handle||'').replace(/^@/,''),
+      avatar:person.avatar||person.avatar_url||''
+    }));
+    const followers=normalize(rawFollowers),following=normalize(rawFollowing);
+    const followerIds=new Set(followers.map(person=>String(person.id)));
+    const followingIds=new Set(following.map(person=>String(person.id)));
+    const mutualIds=new Set([...followerIds].filter(id=>followingIds.has(id)));
+    let viewerFollowing=followingIds;
+    const viewerHandle=String(ME&&ME.handle||'').replace(/^@/,'').trim();
+    if(viewerHandle&&viewerHandle.toLowerCase()!==profileHandle.toLowerCase()){
+      const ownFollowing=normalize(await R('GET','/users/'+encodeURIComponent(viewerHandle)+'/following'));
+      viewerFollowing=new Set(ownFollowing.map(person=>String(person.id)));
+    }
+    const decorate=person=>({
+      ...person,
+      isMutual:mutualIds.has(String(person.id)),
+      viewerFollows:viewerFollowing.has(String(person.id))
+    });
+    return{followers:followers.map(decorate),following:following.map(decorate)};
+  },
+  follow:(h,on)=>R(on?'PUT':'DELETE','/users/'+encodeURIComponent(h)+'/follow'),users:q=>R('GET','/users?q='+encodeURIComponent(q||'')),
   upload:async f=>{const r=await fetch(API_BASE+'/uploads',{method:'POST',headers:{'Content-Type':f.type,...(token?{Authorization:'Bearer '+token}:{})},body:f});if(!r.ok)throw new Error(r.status);return (await r.json()).url}
 };
 const CHAT_PREFS_KEY='kuro-sns-chat-prefs-v1';
