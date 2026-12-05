@@ -2274,13 +2274,13 @@ function appendRealtimeNotification(notification){
   const filters=$('#notif-filters');
   NOTIFICATION_FILTERS.forEach(([value,label])=>{const button=Array.from(filters.children).find(item=>item.textContent.startsWith(label+' '));if(!button)return;const match=button.textContent.match(/(\d+)$/);if(match&&(value==='all'||value==='unread'||value===kind))button.textContent=label+' '+(Number(match[1])+1)});
 }
-let dmNotificationReadInFlight=new Map();
+let dmNotificationReadInFlight=new Map(),dmNotificationReadAgain=new Set();
 async function markConversationNotificationsRead(conversationId){
   const id=String(conversationId||'');
   if(!id||!conv||String(conv.id)!==id||!$('#view-chat').classList.contains('active')||!$('#view-chat').classList.contains('convopen')||document.visibilityState==='hidden')return false;
   if(typeof API.markDmNotificationsRead!=='function')return false;
   const pending=dmNotificationReadInFlight.get(id);
-  if(pending){try{await pending}catch(_){}return false}
+  if(pending){dmNotificationReadAgain.add(id);try{await pending}catch(_){}return false}
   const task=(async()=>{
     const result=await API.markDmNotificationsRead(id);
     badgeUpdatedAt=0;
@@ -2291,7 +2291,12 @@ async function markConversationNotificationsRead(conversationId){
   dmNotificationReadInFlight.set(id,task);
   try{return await task}
   catch(error){console.warn('DM通知の自動既読に失敗しました',error);return false}
-  finally{if(dmNotificationReadInFlight.get(id)===task)dmNotificationReadInFlight.delete(id)}
+  finally{
+    if(dmNotificationReadInFlight.get(id)===task){
+      dmNotificationReadInFlight.delete(id);
+      if(dmNotificationReadAgain.delete(id))Promise.resolve().then(()=>markConversationNotificationsRead(id).catch(error=>console.warn('DM通知の再既読に失敗しました',error)));
+    }
+  }
 }
 function appendRealtimeChatMessage(event){
   const message=event.message,conversationId=String(event.conversationId||'');
