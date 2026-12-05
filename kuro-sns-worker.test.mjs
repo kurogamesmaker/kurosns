@@ -24,6 +24,7 @@ function mockSupabase(t,{updatedProfile}={}){
   if(url.pathname==="/auth/v1/user"&&(init.method||"GET")==="GET")return jsonResponse(authUser);
   if(url.pathname==="/rest/v1/profiles"){
    if((init.method||"GET")==="PATCH")return jsonResponse([updatedProfile||profileRow]);
+   if(url.searchParams.get("username")==="eq.kuro_admin")return jsonResponse([{id:OFFICIAL_ADMIN_ID,username:"kuro_admin"}]);
    return jsonResponse([profileRow]);
   }
   throw new Error("Unexpected mocked request: "+url.pathname);
@@ -97,7 +98,8 @@ test("GET /me reads the canonical Supabase public.profiles row without D1 profil
  assert.equal(data.bio,"Supabaseのプロフィール");
  assert.deepEqual(data.socials,{x:"https://x.com/example"});
  assert.equal(data.kuroId,"KURO-TEST12345678");
- assert.equal(calls.filter(call=>call.url.pathname==="/rest/v1/profiles").length,1);
+ assert.equal(calls.filter(call=>call.url.pathname==="/rest/v1/profiles").length,2);
+ assert.ok(calls.some(call=>call.url.searchParams.get("username")==="eq.kuro_admin"));
  assert.equal(calls.some(call=>call.url.pathname==="/auth/v1/user"&&call.method==="PUT"),false);
 });
 test("PATCH /me writes profile fields into Supabase public.profiles",async t=>{
@@ -526,12 +528,13 @@ const OFFICIAL_ADMIN_ID="a6ac3a0a-fe3c-4416-bda3-dc607df3be05";
 
 test("GET /communities bootstraps the official community and idempotently enrolls existing Supabase profiles",async t=>{
  const originalFetch=globalThis.fetch,calls=[];
- const existingProfiles=[profileRow,{id:OFFICIAL_ADMIN_ID}];
+ const existingProfiles=[profileRow,{id:OFFICIAL_ADMIN_ID,username:"kuro_admin"}];
  globalThis.fetch=async(input,init={})=>{
   const url=new URL(typeof input==="string"?input:input.url);
   calls.push({url,method:init.method||"GET"});
   if(url.pathname==="/auth/v1/user")return jsonResponse(authUser);
   if(url.pathname==="/rest/v1/profiles"){
+   if(url.searchParams.get("username")==="eq.kuro_admin")return jsonResponse([{id:OFFICIAL_ADMIN_ID,username:"kuro_admin"}]);
    if(url.searchParams.get("select")==="id")return jsonResponse(existingProfiles);
    if(url.searchParams.get("id")==="eq."+USER_ID)return jsonResponse([profileRow]);
    return jsonResponse([]);
