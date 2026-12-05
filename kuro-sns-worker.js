@@ -286,6 +286,31 @@ async function syncNotificationToKuroLab(env,notification,extra={}){
  console.warn("[kuro-sns-worker] KURO LAB notification bridge failed",{notificationId:notification.id,error:String(lastError&&lastError.message||lastError)});
  return false;
 }
+async function syncKuroLabNotificationReads(env,userId,notificationIds=[]){
+ const secret=String(env.KURO_SNS_NOTIFICATION_SECRET||"");
+ if(!secret)return false;
+ const ids=[...new Set((notificationIds||[]).map(value=>String(value||"")).filter(value=>PROFILE_UUID.test(value)))];
+ if(!PROFILE_UUID.test(String(userId||""))||!ids.length)return true;
+ let complete=true;
+ for(let offset=0;offset<ids.length;offset+=200){
+  const batch=ids.slice(offset,offset+200),raw=JSON.stringify({action:"read",user_id:String(userId),ids:batch}),timestamp=String(Date.now());
+  let synced=false,lastError=null;
+  for(let attempt=0;attempt<2&&!synced;attempt++){
+   try{
+    const signature=await hmacSha256Hex(secret,timestamp+"."+raw);
+    const response=await fetch(KURO_LAB_NOTIFICATION_URL,{method:"POST",headers:{"content-type":"application/json","x-kuro-sns-timestamp":timestamp,"x-kuro-sns-signature":signature},body:raw,signal:AbortSignal.timeout(3500)});
+    if(response.ok){synced=true;break;}
+    lastError=new Error("HTTP "+response.status);
+    if(response.status>=400&&response.status<500)break;
+   }catch(error){lastError=error;}
+  }
+  if(!synced){
+   complete=false;
+   console.warn("[kuro-sns-worker] KURO LAB notification read sync failed",{userId,notificationCount:batch.length,error:String(lastError&&lastError.message||lastError)});
+  }
+ }
+ return complete;
+}
 async function handleKuroLabReadSync(request,env){
  if(request.method!=="POST")return bad("POST required",405);
  const secret=String(env.KURO_SNS_NOTIFICATION_SECRET||"");
@@ -679,8 +704,9 @@ async function route(request,env,u){
   const group=env.DB_GROUP?await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id)):null;
   if(!direct&&!group)return bad("会話に参加していません",403);
   if(!env.DB_SOCIAL)return bad("通知データベースに接続できません",503);
-  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND kind='dm' AND read_at IS NULL AND json_valid(payload)=1 AND json_extract(payload,'$.conversationId')=?",now(),u.id,x[1]));
-  return json({ok:true});
+  const updatedNotifications=await all(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND kind='dm' AND read_at IS NULL AND json_valid(payload)=1 AND json_extract(payload,'$.conversationId')=? RETURNING id",now(),u.id,x[1]));
+  await syncKuroLabNotificationReads(env,u.id,updatedNotifications.map(row=>row.id));
+  return json({ok:true,updated:updatedNotifications.length});
  }
  if(p==="/groups"&&m==="POST"){const b=await body(request),gid=id(),ts=now();await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?)",gid,String(b.name||"グループ").slice(0,40),u.id,ts,ts));await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"owner",ts));for(const member of (b.userIds||[]).map(String).filter(v=>v!==u.id).slice(0,99))await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));return json({id:gid,name:b.name,group:true},201);}
  if(p==="/communities"&&m==="GET"){
