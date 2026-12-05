@@ -147,3 +147,11 @@ test("silent direct-message refresh replaces the old message DOM before renderin
   assert.match(html, /if\(silent\)body\.innerHTML=''/);
   assert.match(html, /lastChatMessageSignature=chatSignature/);
 });
+
+
+test("official community is visible to every member and an opted-out user can rejoin", () => {
+  assert.match(html, /joinOfficialCommunity:=>R\('POST','\/communities\/official\/join'\)/);
+  assert.match(html, /C\.available=Array\.isArray\(response&&response\.available\)/);
+  assert.match(html, /公式コミュニティに再参加/);
+  assert.match(html, /c\.official\?' · 公式'/);
+});
