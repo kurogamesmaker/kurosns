@@ -4148,8 +4148,18 @@ async function loadNotifs(){
     const label=NOTIFICATION_FILTERS.find(item=>item[0]===kind)?.[1]||'その他';main.appendChild(h('small','notif-kind-label',label+'通知'));
     main.onclick=async()=>{
       await markNotificationRead(notification);
-      if(notification.conversationId){go('chat');loadConvs().catch(error=>console.warn('DM通知からの移動に失敗しました',error))}
-      else if(notification.channelId&&notification.communityId){C.cid=notification.communityId;C.chid=notification.channelId;go('community');loadChs().catch(error=>console.warn('コミュニティ通知からの移動に失敗しました',error))}
+      if(notification.conversationId){
+        go('chat');
+        (async()=>{
+          try{
+            const conversations=await API.convs();
+            const target=conversations.find(item=>String(item.id)===String(notification.conversationId));
+            if(target)await selectConv(target);
+            else toast('この会話は表示できません。参加状態を確認してください');
+          }catch(error){console.warn('DM通知からの移動に失敗しました',error);toast(error.message||'会話を開けませんでした')}
+        })();
+      }
+      else if(notification.channelId&&notification.communityId){C.cid=notification.communityId;C.chid=notification.channelId;go('community');loadComms().catch(error=>console.warn('コミュニティ通知からの移動に失敗しました',error))}
       else if(notification.postId)openThread(notification.postId);
       else if(notification.handle||notification.actorHandle)openUser(notification.handle||notification.actorHandle);
     };
