@@ -724,6 +724,29 @@ test("mentioning a user in a new post creates a mention notification",async t=>{
  assert.equal(notification.args[3],"mention");
 });
 
+test("sending a group message creates a DM notification scoped to that group",async t=>{
+ mockSupabase(t);
+ const dmDb=new FakeD1({firstValue:()=>null});
+ const groupDb=new FakeD1({
+  firstValue:sql=>sql.includes("FROM group_members")?{allowed:1}:null,
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:PEER_ID}]:[]
+ });
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/messages",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"グループのメッセージ"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:groupDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"dm");
+ const payload=JSON.parse(notification.args[5]);
+ assert.equal(payload.conversationId,"group-1");
+ assert.equal(payload.group,true);
+});
+
 test("sending a direct message creates a DM notification for the other participant",async t=>{
  mockSupabase(t);
  const dmDb=new FakeD1({
@@ -742,6 +765,9 @@ test("sending a direct message creates a DM notification for the other participa
  assert.equal(notification.args[1],PEER_ID);
  assert.equal(notification.args[3],"dm");
  assert.ok(notification.args[4].includes("メッセージが届きました"));
+ const payload=JSON.parse(notification.args[5]);
+ assert.equal(payload.conversationId,"conversation-1");
+ assert.equal(payload.group,undefined);
 });
 
 test("a user can mark only their own notification as read",async t=>{
@@ -771,6 +797,55 @@ test("opening a conversation marks only that conversation's DM notifications as 
  assert.match(update.sql,/json_valid\(payload\)=1 AND json_extract\(payload,'\$\.conversationId'\)=\?/);
  assert.deepEqual(update.args.slice(1),[USER_ID,"conversation-1"]);
  assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")&&call.sql.includes("read_at IS NULL")&&!call.sql.includes("kind='dm'")),false);
+});
+
+test("a group member can mark only that group's DM notifications as read",async t=>{
+ mockSupabase(t);
+ const dmDb=new FakeD1({firstValue:()=>null});
+ const groupDb=new FakeD1({firstValue:sql=>sql.includes("FROM group_members")?{allowed:1}:null});
+ const socialDb=new FakeD1({allRows:sql=>sql.includes("UPDATE notifications SET read_at")?[{id:"33333333-3333-4333-8333-333333333333"}]:[]});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/notifications/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:groupDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).updated,1);
+ const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.match(update.sql,/kind='dm'/);
+ assert.match(update.sql,/json_extract\(payload,'\$\.conversationId'\)=\?/);
+ assert.deepEqual(update.args.slice(1),["33333333-3333-4333-8333-333333333333",USER_ID,"group-1"]);
+});
+
+test("opening a conversation syncs only the matching read notification IDs to KURO LAB",async t=>{
+ const originalFetch=globalThis.fetch;
+ mockSupabase(t);
+ const supabaseFetch=globalThis.fetch;
+ let mirroredRequest=null;
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.hostname==="kurolab.cc.cd"&&url.pathname==="/api/kuro-sns-notifications"){
+   mirroredRequest={url:url.toString(),headers:new Headers(init.headers||{}),body:JSON.parse(init.body||"{}")};
+   return jsonResponse({ok:true});
+  }
+  return supabaseFetch(input,init);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const notificationId="33333333-3333-4333-8333-333333333333";
+ const dmDb=new FakeD1({firstValue:sql=>sql.includes("FROM direct_participants")?{allowed:1}:null});
+ const socialDb=new FakeD1({
+  allRows:sql=>sql.includes("UPDATE notifications SET read_at")?[{id:notificationId}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/conversation-1/notifications/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:"bridge-test-secret"});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).updated,1);
+ assert.ok(mirroredRequest);
+ assert.equal(mirroredRequest.body.action,"read");
+ assert.equal(mirroredRequest.body.user_id,USER_ID);
+ assert.deepEqual(mirroredRequest.body.ids,[notificationId]);
+ assert.match(mirroredRequest.headers.get("x-kuro-sns-timestamp"),/^\d{10,16}$/);
+ assert.match(mirroredRequest.headers.get("x-kuro-sns-signature"),/^[a-f0-9]{64}$/);
 });
 
 test("only conversation participants can mark conversation DM notifications as read",async t=>{
