@@ -978,3 +978,14 @@ test("story upload and deletion handlers recover from API errors and prevent dup
  assert.ok(html.includes("button.disabled=true;\n  try{\n    if(!await ask('このストーリーを削除しますか？',false))return;"));
  assert.ok(html.includes("toast(error.message||'ストーリーを削除できませんでした')"));
 });
+
+test("story tray is rendered at the top of the home feed and scrolls horizontally",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.match(html,/<div class="feedscroll" id="feed">[\\s\\S]*?<div class="stories" id="stories" aria-label="ストーリー一覧"/);
+ assert.match(html,/<div class="stories" id="stories"[^>]*><\\/div>/);
+ assert.match(html,/\\.stories\\{[^}]*display:flex[^}]*overflow-x:auto/);
+ assert.match(html,/\\.feedscroll\\{[^}]*flex:1[^}]*overflow-y:auto/);
+ assert.match(html,/home:\(\)=>Promise\\.all\\(\\[loadFeed\\(\\),loadUsers\\(\\),loadTrends\\(\\),loadStories\\(\\)\\]\\)/);
+ assert.match(html,/loadStorySeenIds\\(\\);\\s*renderStories\\(\\);/);
+ assert.match(html,/const mine=h\\('button','story'\\)/);
+});
