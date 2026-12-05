@@ -231,10 +231,10 @@ async function getNotificationSettings(env,userId){
  try{mutedWords=JSON.parse(row&&row.muted_words_json||"[]")}catch{}
  return cleanNotificationSettings(preferences,mutedWords);
 }
-async function notificationAllowed(env,userId,kind,text){
+async function notificationAllowed(env,userId,kind,text,extra={}){
  const settings=await getNotificationSettings(env,userId);
  if(settings.notificationPrefs[kind]===false)return false;
- const normalized=String(text||"").toLowerCase();
+ const normalized=(String(text||"")+" "+String(extra.snippet||"")).toLowerCase();
  return !settings.mutedWords.some(word=>normalized.includes(word));
 }
 async function saveNotificationSettings(env,userId,value){
@@ -245,7 +245,7 @@ async function saveNotificationSettings(env,userId,value){
 async function notify(env,userId,actorId,kind,text,extra={}){
  if(!userId||!actorId||userId===actorId)return null;
  if(await blocked(env,actorId,userId))return null;
- if(!await notificationAllowed(env,userId,kind,text))return null;
+ if(!await notificationAllowed(env,userId,kind,text,extra))return null;
  const notification={id:id(),user_id:userId,actor_id:actorId,kind,body:text,payload:JSON.stringify(extra),created_at:now()};
  await run(stmt(env.DB_SOCIAL,"INSERT INTO notifications(id,user_id,actor_id,kind,body,payload,created_at) VALUES(?,?,?,?,?,?,?)",notification.id,userId,actorId,kind,text,notification.payload,notification.created_at));
  await broadcast(env,userId,{type:"notification",notification:{id:notification.id,kind,text,ts:notification.created_at,...extra}});
@@ -355,7 +355,7 @@ async function route(request,env,u){
   await run(stmt(env.DB_POSTS,"INSERT INTO posts(id,author_id,parent_id,body,media_json,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",postId,u.id,b.parent||null,text,JSON.stringify(b.img?[b.img]:[]),"{}",ts,ts));
   if(b.parent){
    const parentPost=await first(stmt(env.DB_POSTS,"SELECT author_id FROM posts WHERE id=?",String(b.parent)));
-   if(parentPost)await notify(env,parentPost.author_id,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:String(b.parent),replyPostId:postId,handle:u.handle});
+   if(parentPost)await notify(env,parentPost.author_id,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:String(b.parent),replyPostId:postId,handle:u.handle,snippet:text.slice(0,180)});
   }
   await notifyMentions(env,u,text,{postId});
   return json({id:postId,uid:u.id,name:u.name,handle:u.handle,avatar:u.avatar,text,img:b.img||"",ts,likes:0,reposts:0,liked:false,reposted:false,mine:true},201);
@@ -410,7 +410,7 @@ async function route(request,env,u){
    const parentComment=await first(stmt(env.DB_COMMENTS,"SELECT author_id FROM comments WHERE id=? AND post_id=?",String(b.parent),x[1]));
    if(parentComment)recipients.add(String(parentComment.author_id));
   }
-  for(const recipientId of recipients)await notify(env,recipientId,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:x[1],commentId:cid,handle:u.handle});
+  for(const recipientId of recipients)await notify(env,recipientId,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:x[1],commentId:cid,handle:u.handle,snippet:commentText.slice(0,180)});
   await notifyMentions(env,u,commentText,{postId:x[1],commentId:cid});
   return json({id:cid,postId:x[1],uid:u.id,text:commentText,ts,mine:true},201);
  }
@@ -653,7 +653,10 @@ async function route(request,env,u){
   const retentionCutoff=Date.now()-30*86400000;
   const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 30",u.id,retentionCutoff));
   const settings=await getNotificationSettings(env,u.id);
-  const allowed=rows.filter(row=>settings.notificationPrefs[row.kind]!==false&&!settings.mutedWords.some(word=>String(row.body||"").toLowerCase().includes(word)));
+  const allowed=rows.filter(row=>{
+   const extra=JSON.parse(row.payload||"{}"),content=(String(row.body||"")+" "+String(extra.snippet||"")).toLowerCase();
+   return settings.notificationPrefs[row.kind]!==false&&!settings.mutedWords.some(word=>content.includes(word));
+  });
   const profiles=await getSupabaseProfiles(env,u._accessToken,allowed.map(row=>row.actor_id));
   return json(allowed.map(row=>{const extra=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.actor_id)),actor=profileRow?profileFromRow(profileRow):null;const text=row.kind==="follow"?((actor?.name||"ユーザー")+"さんがあなたをフォローしました"):row.body;return{...extra,id:row.id,text,actorId:row.actor_id,actorName:actor?.name||"",actorHandle:actor?.handle||"",actorAvatar:actor?.avatar||"",actorBio:actor?.bio||"",ts:row.created_at,read:!!row.read_at,kind:row.kind};}));
  }
