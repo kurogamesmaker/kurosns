@@ -524,3 +524,119 @@ test("official community cannot be deleted and its administrator cannot be reass
  assert.equal(deniedPromotion.status,403);
  assert.equal(db.calls.some(call=>call.sql.includes("UPDATE community_members SET role_id")),false);
 });
+
+
+test("GET and PUT /notification-settings read and persist per-user preferences",async t=>{
+ mockSupabase(t);
+ const db=new FakeD1();
+ const get=await worker.fetch(new Request("https://example.test/api/notification-settings",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:db});
+ assert.equal(get.status,200);
+ const defaults=await get.json();
+ assert.equal(defaults.notificationPrefs.follow,true);
+ assert.equal(defaults.notificationPrefs.like,false);
+ assert.deepEqual(defaults.mutedWords,[]);
+ const put=await worker.fetch(new Request("https://example.test/api/notification-settings",{
+  method:"PUT",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({notificationPrefs:{like:true,dm:false,unexpected:true},mutedWords:[" Spam ","spam","word".repeat(80)]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:db});
+ assert.equal(put.status,200);
+ const saved=await put.json();
+ assert.equal(saved.notificationPrefs.like,true);
+ assert.equal(saved.notificationPrefs.dm,false);
+ assert.equal(saved.notificationPrefs.follow,true);
+ assert.equal(Object.hasOwn(saved.notificationPrefs,"unexpected"),false);
+ assert.deepEqual(saved.mutedWords,["spam","word".repeat(25)]);
+ assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO notification_preferences")));
+});
+
+test("liking a post creates one persisted like notification for its author",async t=>{
+ mockSupabase(t);
+ const postsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM posts")?{author_id:PEER_ID}:null});
+ const likesDb=new FakeD1({firstValue:()=>null});
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const request=()=>new Request("https://example.test/api/posts/post-1/like",{
+  method:"PUT",headers:{authorization:"Bearer verified-access-token"}
+ });
+ const env={SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_LIKES:likesDb,DB_SOCIAL:socialDb};
+ const firstResponse=await worker.fetch(request(),env);
+ assert.equal(firstResponse.status,200);
+ const notifications=socialDb.calls.filter(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.equal(notifications.length,1);
+ assert.equal(notifications[0].args[1],PEER_ID);
+ assert.equal(notifications[0].args[2],USER_ID);
+ assert.equal(notifications[0].args[3],"like");
+});
+
+test("replying to a post creates a reply notification for its author",async t=>{
+ mockSupabase(t);
+ const postsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM posts")?{author_id:PEER_ID}:null});
+ const commentsDb=new FakeD1();
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/posts/post-1/comments",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"返信です"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_COMMENTS:commentsDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"reply");
+ assert.ok(notification.args[4].includes("投稿に返信"));
+});
+
+test("mentioning a user in a new post creates a mention notification",async t=>{
+ mockSupabaseProfiles(t);
+ const postsDb=new FakeD1();
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"こんにちは @peer_user"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"mention");
+});
+
+test("sending a direct message creates a DM notification for the other participant",async t=>{
+ mockSupabase(t);
+ const dmDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM direct_participants")?{allowed:1}:null,
+  allRows:sql=>sql.includes("SELECT user_id FROM direct_participants")?[{user_id:PEER_ID}]:[]
+ });
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/conversation-1/messages",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"こんにちは"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const notification=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications"));
+ assert.ok(notification);
+ assert.equal(notification.args[1],PEER_ID);
+ assert.equal(notification.args[3],"dm");
+ assert.ok(notification.args[4].includes("メッセージが届きました"));
+});
+
+test("a user can mark only their own notification as read",async t=>{
+ mockSupabase(t);
+ const socialDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/notifications/notif-1/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb});
+ assert.equal(response.status,200);
+ const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.deepEqual(update.args.slice(1),["notif-1",USER_ID]);
+});
+
+test("RealtimeHub response selects the offered KURO SNS WebSocket subprotocol",()=>{
+ const source=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
+ assert.match(source,/Sec-WebSocket-Protocol[^}]*kuro-sns/);
+});
