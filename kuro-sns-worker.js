@@ -396,9 +396,8 @@ async function ensureOfficialCommunity(env,token,userId){
  await run(stmt(db,"INSERT OR IGNORE INTO community_members(community_id,user_id,role_id,joined_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM community_opt_outs WHERE community_id=? AND user_id=?)",
   OFFICIAL_COMMUNITY_ID,String(userId),currentRole,now(),OFFICIAL_COMMUNITY_ID,String(userId)));
  await run(stmt(db,"UPDATE community_members SET role_id=? WHERE community_id=? AND role_id=? AND user_id<>?",OFFICIAL_COMMUNITY_MEMBER_ROLE_ID,OFFICIAL_COMMUNITY_ID,OFFICIAL_COMMUNITY_ADMIN_ROLE_ID,adminId));
- if(String(userId)===adminId){
-  await run(stmt(db,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ADMIN_ROLE_ID,OFFICIAL_COMMUNITY_ID,adminId));
- }
+ await run(stmt(db,"INSERT OR IGNORE INTO community_members(community_id,user_id,role_id,joined_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM community_opt_outs WHERE community_id=? AND user_id=?)",OFFICIAL_COMMUNITY_ID,adminId,OFFICIAL_COMMUNITY_ADMIN_ROLE_ID,ts,OFFICIAL_COMMUNITY_ID,adminId));
+ await run(stmt(db,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ADMIN_ROLE_ID,OFFICIAL_COMMUNITY_ID,adminId));
  return adminId;
 }
 
