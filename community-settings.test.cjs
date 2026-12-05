@@ -75,7 +75,9 @@ test("owners can create, edit and delete custom colored roles with individual pe
   assert.match(html, /function renderRoles\(\)/);
   assert.match(html, /settingButton\('ロールを作成'/);
   assert.match(html, /settings\.customRoles\.push/);
-  assert.match(html, /type='color'/);
+  assert.match(html, /const makePalette=\(initial,onSelect\)=>/);
+  assert.match(html, /community-settings-palette-color/);
+  assert.match(html, /aria-pressed/);
   assert.match(html, /role\.permissions=Object\.fromEntries/);
   assert.match(html, /settings\.customRoles=settings\.customRoles\.filter/);
   assert.match(html, /customRoles\.length>=50/);
