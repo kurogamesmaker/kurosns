@@ -981,10 +981,11 @@ test("story upload and deletion handlers recover from API errors and prevent dup
 
 test("story tray is rendered at the top of the home feed and scrolls horizontally",()=>{
  const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
- const feedPos=html.indexOf('<div class="feedscroll" id="feed">');
+ const feedHeadEnd=html.indexOf('</div>',html.indexOf('<div class="feedhead">'));
  const storyPos=html.indexOf('<div class="stories" id="stories" aria-label="ストーリー一覧"');
- const composerPos=html.indexOf('<div class="composer">',storyPos);
- assert.ok(feedPos>=0&&storyPos>feedPos&&composerPos>storyPos,"story tray must be above the composer inside the home feed");
+ const feedPos=html.indexOf('<div class="feedscroll" id="feed">');
+ const composerPos=html.indexOf('<div class="composer">',feedPos);
+ assert.ok(feedHeadEnd>=0&&storyPos>feedHeadEnd&&feedPos>storyPos&&composerPos>feedPos,"story tray must stay between the home header and the independently scrolling feed");
  assert.ok(html.includes(".stories{display:flex;align-items:flex-start;gap:10px;min-height:148px;"));
  assert.ok(html.includes("overflow-x:auto;overflow-y:hidden"));
  assert.ok(html.includes(".feedscroll{flex:1;min-height:0;overflow-y:auto}"));
