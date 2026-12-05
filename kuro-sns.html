@@ -2903,7 +2903,7 @@ async function loadChMsgs(options={}){
     box.innerHTML='';
     if(!messages.length)box.appendChild(h('div','community-empty','#'+ch.name+' の最初のメッセージを送ってみましょう。'));
     const visibleMessages=messages;
-    if(communityMessageNext){const older=h('button','community-history-more','過去のメッセージを読み込む');older.type='button';older.disabled=communityOlderBusy;older.onclick=()=>loadChMsgs({older:true,preserveScroll:true});box.appendChild(older)}
+    if(communityMessageNext){const older=h('button','community-history-more','過去のメッセージを読み込む');older.type='button';older.disabled=false;older.onclick=()=>loadChMsgs({older:true,preserveScroll:true});box.appendChild(older)}
     visibleMessages.forEach(message=>box.appendChild(msgEl(message,ch)));
     if(preserveScroll)box.scrollTop=Math.max(0,oldTop+(box.scrollHeight-oldHeight));
     else if(silent&&!wasAtBottom)box.scrollTop=Math.min(oldTop,Math.max(0,box.scrollHeight-box.clientHeight));
@@ -3865,7 +3865,7 @@ async function loadMsgs(options={}){
     try{await API.markRead(selectedConversationId)}catch(error){console.warn('受信メッセージの既読更新に失敗しました',error)}
   }
   if(chatMessageKey!==lastChatMessageKey)chatMessageDisplayCount=100;
-  if(silent)body.innerHTML='';
+  body.innerHTML='';
   lastChatMessageKey=chatMessageKey;lastChatMessageSignature=chatSignature;
   messages.forEach(message=>{
     const extra=ephemeralChatReplies.get(String(message.id));
