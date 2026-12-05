@@ -788,7 +788,20 @@ async function route(request,env,u){
   return json({ok:true});
  }
  x=p.match(/^\/users\/([^/]+)$/);
- if(x&&m==="GET"){const target=await resolveUserId(env,x[1],u._accessToken);if(!target)return bad("ユーザーが見つかりません",404);if(await blocked(env,u.id,target))return bad("ブロック中のユーザーです",403);const row=await getSupabaseProfile(env,u._accessToken,target);if(!row)return bad("ユーザーが見つかりません",404);const person=profileFromRow(row);const counts=await first(stmt(env.DB_SOCIAL,"SELECT (SELECT COUNT(*) FROM follows WHERE followed_id=?) AS followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?) AS following,(SELECT COUNT(*) FROM posts WHERE author_id=?) AS posts",target,target,target));const relation=!!await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));return json({...person,followers:counts.followers,following:counts.following,posts:counts.posts,isMe:target===u.id,isFollowing:relation});}
+ if(x&&m==="GET"){
+  const target=await resolveUserId(env,x[1],u._accessToken);
+  if(!target)return bad("ユーザーが見つかりません",404);
+  if(await blocked(env,u.id,target))return bad("ブロック中のユーザーです",403);
+  const row=await getSupabaseProfile(env,u._accessToken,target);
+  if(!row)return bad("ユーザーが見つかりません",404);
+  const person=profileFromRow(row);
+  const [socialCounts,postCount]=await Promise.all([
+   first(stmt(env.DB_SOCIAL,"SELECT (SELECT COUNT(*) FROM follows WHERE followed_id=?) AS followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?) AS following",target,target)),
+   first(stmt(env.DB_POSTS,"SELECT COUNT(*) AS posts FROM posts WHERE author_id=? AND parent_id IS NULL",target))
+  ]);
+  const relation=!!await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target));
+  return json({...person,followers:Number(socialCounts?.followers||0),following:Number(socialCounts?.following||0),posts:Number(postCount?.posts||0),isMe:target===u.id,isFollowing:relation});
+ }
  x=p.match(/^\/users\/([^/]+)\/(followers|following)$/);
  if(x&&m==="GET"){
   const target=await resolveUserId(env,x[1],u._accessToken);
