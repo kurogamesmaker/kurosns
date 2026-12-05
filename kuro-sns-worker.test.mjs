@@ -867,3 +867,15 @@ test("story UI accepts the Worker items response and uses remote story reply and
  assert.doesNotMatch(html,/if\(REMOTE\)\{toast\('ストーリーリアクションのAPI対応/);
  assert.match(html,/toast\('ストーリーに返信しました'\)/);
 });
+
+
+test("scheduled cleanup deletes expired stories and their D1 reactions",async()=>{
+ const socialDb=new FakeD1({
+  allRows:sql=>sql.includes("SELECT id FROM stories WHERE expires_at<=?")?[{id:"expired-story-1"}]:[]
+ });
+ const likesDb=new FakeD1();
+ await worker.scheduled({}, {DB_SOCIAL:socialDb,DB_LIKES:likesDb});
+ assert.ok(likesDb.calls.some(call=>call.sql.includes("DELETE FROM story_reactions WHERE story_id IN")));
+ assert.ok(socialDb.calls.some(call=>call.sql.includes("DELETE FROM stories WHERE id IN")));
+ assert.ok(socialDb.calls.some(call=>call.sql.includes("DELETE FROM notifications WHERE created_at<?")));
+});
