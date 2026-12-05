@@ -2889,7 +2889,7 @@ async function loadChMsgs(options={}){
     if(requestId!==communityMessageRequestId||String(C.cid)!==String(communityId)||String(C.chid)!==String(channelId)||$('#cq').value.trim()!==searchQuery)return;
     const messageKey=String(communityId)+':'+String(channelId);
     if(olderPage)communityMessagesCache=[...pageItems,...communityMessagesCache];
-    else if(silent&&communityLastMessageKey===messageKey){const merged=new Map(communityMessagesCache.map(item=>[String(item.id),item]));pageItems.forEach(item=>merged.set(String(item.id),item));communityMessagesCache=[...merged.values()].sort((a,b)=>String(a.ts).localeCompare(String(b.ts)));}
+    else if(silent&&communityLastMessageKey===messageKey){const merged=new Map(communityMessagesCache.map(item=>[String(item.id),item]));pageItems.forEach(item=>merged.set(String(item.id),item));communityMessagesCache=[...merged.values()].sort((a,b)=>(Number(a.ts)||0)-(Number(b.ts)||0)||String(a.id).localeCompare(String(b.id)));}
     else communityMessagesCache=pageItems;
     const messages=communityMessagesCache;
     if(!silent||olderPage)communityMessageNext=response.next||null;
@@ -3853,7 +3853,7 @@ async function loadMsgs(options={}){
   const pageItems=Array.isArray(response)?response:(response&&Array.isArray(response.items)?response.items:[]);
   const chatMessageKey=String(selectedConversationId);
   if(olderPage)chatMessagesCache=[...pageItems,...chatMessagesCache];
-  else if(silent&&chatMessageKey===lastChatMessageKey){const merged=new Map(chatMessagesCache.map(item=>[String(item.id),item]));pageItems.forEach(item=>merged.set(String(item.id),item));chatMessagesCache=[...merged.values()].sort((a,b)=>String(a.ts).localeCompare(String(b.ts)));}
+  else if(silent&&chatMessageKey===lastChatMessageKey){const merged=new Map(chatMessagesCache.map(item=>[String(item.id),item]));pageItems.forEach(item=>merged.set(String(item.id),item));chatMessagesCache=[...merged.values()].sort((a,b)=>(Number(a.ts)||0)-(Number(b.ts)||0)||String(a.id).localeCompare(String(b.id)));}
   else chatMessagesCache=pageItems;
   const messages=chatMessagesCache;
   if(!silent||olderPage)chatMessageNext=response&&response.next||null;
