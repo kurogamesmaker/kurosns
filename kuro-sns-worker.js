@@ -426,7 +426,7 @@ async function route(request,env,u){
   return json(rows.map(row=>{const profileRow=profiles.get(String(row.author_id)),person=profileRow?profileFromRow(profileRow):null;return{id:row.id,chid:row.channel_id,channel:row.channel_name,name:person?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,ts:row.created_at};}));
  }
  if(p==="/notifications"&&m==="GET"){
-  const retentionCutoff=new Date(Date.now()-30*86400000).toISOString();
+  const retentionCutoff=Date.now()-30*86400000;
   await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE user_id=? AND created_at<?",u.id,retentionCutoff));
   const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 30",u.id,retentionCutoff));
   const profiles=await getSupabaseProfiles(env,u._accessToken,rows.map(row=>row.actor_id));
@@ -495,7 +495,7 @@ export default {async fetch(request,env){
  }
  },
  async scheduled(controller,env){
-  const cutoff=new Date(Date.now()-30*86400000).toISOString();
+  const cutoff=Date.now()-30*86400000;
   await run(stmt(env.DB_SOCIAL,"DELETE FROM notifications WHERE created_at<?",cutoff));
  }
 };
