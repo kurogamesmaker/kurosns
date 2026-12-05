@@ -1799,7 +1799,7 @@ const RemoteAPI={
   react:(id,k,on)=>R(on?'PUT':'DELETE','/posts/'+id+'/'+k),
   stories:()=>R('GET','/stories'),createStory:b=>R('POST','/stories',b),deleteStory:id=>R('DELETE','/stories/'+id),
   communities:()=>R('GET','/communities'),createCommunity:(n,desc)=>R('POST','/communities',{name:n,desc}),
-  joinCommunity:code=>R('POST','/communities/join',{code}),updateCommunity:(id,b)=>R('PATCH','/communities/'+id,b),deleteCommunity:id=>R('DELETE','/communities/'+id),
+  joinCommunity:code=>R('POST','/communities/join',{code}),joinOfficialCommunity:()=>R('POST','/communities/official/join'),updateCommunity:(id,b)=>R('PATCH','/communities/'+id,b),deleteCommunity:id=>R('DELETE','/communities/'+id),
   leaveCommunity:id=>R('POST','/communities/'+id+'/leave'),resetInvite:id=>R('POST','/communities/'+id+'/invite'),
   members:id=>R('GET','/communities/'+id+'/members'),setRole:(c,u,role)=>R('PUT','/communities/'+c+'/members/'+u,{role}),
   kick:(c,u,ban)=>R('DELETE','/communities/'+c+'/members/'+u+(ban?'?ban=1':'')),
@@ -2655,7 +2655,7 @@ function dlg(title,build,wide,keepModal=false){
 $('#dlg').addEventListener('mousedown',e=>{if(e.target.id==='dlg')e.target.hidden=true});
 
 /* ---------- コミュニティ ---------- */
-let C={list:[],cid:null,chs:[],chid:null,mem:[],mq:''};
+let C={list:[],available:[],cid:null,chs:[],chid:null,mem:[],mq:''};
 let communityListRequestId=0,channelListRequestId=0,memberListRequestId=0,communityMessageRequestId=0,communitySearchRequestId=0,communitySendBusy=false;
 const cur=()=>C.list.find(x=>String(x.id)===String(C.cid));
 const isAdmin=c=>!!c&&(c.role==='owner'||c.role==='admin'||c.role==='moderator'||['manageChannels','manageMembers','moderateMessages'].some(permission=>typeof hasCommunityPermission==='function'&&hasCommunityPermission(c,permission)));
@@ -2669,9 +2669,10 @@ function updateCommunityComposer(channel=cur()&&C.chs.find(x=>String(x.id)===Str
   $('#cform').setAttribute('aria-label',enabled?'#'+channel.name+' のメッセージ入力':'チャンネル未選択');
 }
 async function loadComms(){
-  const requestId=++communityListRequestId,selectedId=C.cid,list=await API.communities();
+  const requestId=++communityListRequestId,selectedId=C.cid,response=await API.communities();
   if(requestId!==communityListRequestId)return;
-  C.list=Array.isArray(list)?list:[];
+  C.list=Array.isArray(response)?response:(Array.isArray(response&&response.items)?response.items:[]);
+  C.available=Array.isArray(response&&response.available)?response.available:[];
   const selected=C.list.find(item=>String(item.id)===String(selectedId)),next=selected||C.list[0]||null;
   if(!next||String(next.id)!==String(selectedId))C.chid=null;
   C.cid=next?next.id:null;renderRail();await loadChs();
@@ -2681,8 +2682,8 @@ function renderRail(){
   C.list.forEach((c,i)=>{
     const active=String(c.id)===String(C.cid),name=c.name||'名前のないコミュニティ';
     const b=h('button','srv c'+(i%5+1)+(active?' on':''),c.icon||[...name][0]);
-    b.type='button';b.dataset.communityId=String(c.id);b.title=name;
-    b.setAttribute('aria-label',name+(active?'（選択中）':''));b.setAttribute('aria-pressed',String(active));
+    b.type='button';b.dataset.communityId=String(c.id);b.title=name+(c.official?' · 公式':'');
+    b.setAttribute('aria-label',name+(c.official?'（公式コミュニティ）':'')+(active?'（選択中）':''));b.setAttribute('aria-pressed',String(active));
     if(c.iconImage){b.textContent='';const img=h('img');img.src=c.iconImage;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;border-radius:inherit';b.appendChild(img)}
     if(c.unread&&!active)b.appendChild(h('span','badge',c.unread>99?'99+':c.unread));
     b.onclick=()=>{
@@ -2967,6 +2968,13 @@ function openJoinDlg(){
       if(!invite.value.trim())return toast('招待コードを入力してください');
       await runDialogAction(join,'参加中…',async()=>{const community=await API.joinCommunity(invite.value.trim());close();C.cid=community.id;C.chid=null;await loadComms();toast('コミュニティに参加しました')});
     });
+    const official=(C.available||[]).find(item=>item&&item.official);
+    if(official){
+      const rejoin=bx('公式コミュニティに再参加','ghost',async()=>{
+        await runDialogAction(rejoin,'参加中…',async()=>{const community=await API.joinOfficialCommunity();close();C.cid=community&&community.id||null;C.chid=null;await loadComms();toast('公式コミュニティに再参加しました')});
+      });
+      b.append(sec('KURO SNS 公式コミュニティ'),row(rejoin));
+    }
     b.append(sec('招待コードで参加'),fld('招待コード',invite),row(join));
   },true);
 }
