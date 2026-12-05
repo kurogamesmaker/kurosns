@@ -571,6 +571,14 @@ test("liking a post creates one persisted like notification for its author",asyn
  assert.equal(notifications[0].args[3],"like");
 });
 
+test("thread reply composer keeps text when the request fails",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ const handler=html.slice(html.indexOf("$('#rbtn').onclick="),html.indexOf("\\n",html.indexOf("$('#rbtn').onclick=")));
+ assert.match(handler,/catch\\(error\\)/);
+ assert.ok(handler.indexOf("t.value=''")>handler.indexOf("API.createPost"));
+ assert.ok(handler.includes("返信を投稿できませんでした"));
+});
+
 test("GET /posts/:id returns replies stored as child posts",async t=>{
  mockSupabaseProfiles(t);
  const parent={id:"post-1",author_id:USER_ID,body:"親投稿",media_json:"[]",created_at:"2026-12-05T10:00:00.000Z"};
