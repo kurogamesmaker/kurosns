@@ -571,6 +571,29 @@ test("liking a post creates one persisted like notification for its author",asyn
  assert.equal(notifications[0].args[3],"like");
 });
 
+test("GET /posts/:id returns replies stored as child posts",async t=>{
+ mockSupabaseProfiles(t);
+ const parent={id:"post-1",author_id:USER_ID,body:"親投稿",media_json:"[]",created_at:"2026-12-05T10:00:00.000Z"};
+ const child={id:"reply-1",parent_id:"post-1",author_id:PEER_ID,body:"返信本文",media_json:"[]",created_at:"2026-12-05T10:01:00.000Z"};
+ const postsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT * FROM posts WHERE id=?")?parent:null,
+  allRows:sql=>sql.includes("WHERE parent_id=?")?[child]:[]
+ });
+ const commentsDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/posts/post-1",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_COMMENTS:commentsDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.post.id,"post-1");
+ assert.equal(data.replies.length,1);
+ assert.equal(data.replies[0].id,"reply-1");
+ assert.equal(data.replies[0].parent,"post-1");
+ assert.equal(data.replies[0].text,"返信本文");
+ assert.equal(data.replies[0].handle,"peer_user");
+ assert.ok(postsDb.calls.some(call=>call.sql.includes("WHERE parent_id=?")));
+});
+
 test("replying to a post creates a reply notification for its author",async t=>{
  mockSupabase(t);
  const postsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT author_id FROM posts")?{author_id:PEER_ID}:null});
