@@ -155,3 +155,11 @@ test("official community is visible to every member and an opted-out user can re
   assert.match(html, /公式コミュニティに再参加/);
   assert.match(html, /c\.official\?' · 公式'/);
 });
+
+
+test("community administrators can manage roles and member moderation without gaining owner-only actions", () => {
+  assert.match(html, /canManageRoles=isOwner\|\|c\.role==='admin'/);
+  assert.match(html, /if\(canManageRoles&&String\(member\.id\)!==String\(ME\.id\)/);
+  assert.match(html, /c\.official&&!isOwner/);
+  assert.match(html, /if\(\(c\.role==='owner'\|\|c\.role==='admin'\)\)/);
+});
