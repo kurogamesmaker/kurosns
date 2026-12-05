@@ -165,6 +165,16 @@ test("official community is visible to every member and an opted-out user can re
   assert.match(html, /c\.official\?' · 公式'/);
 });
 
+test("official community administrator is resolved from the kuro_admin Supabase profile", () => {
+  const worker = fs.readFileSync(path.join(__dirname, "kuro-sns-worker.js"), "utf8");
+  assert.match(worker, /OFFICIAL_COMMUNITY_ADMIN_HANDLE="kuro_admin"/);
+  assert.match(worker, /username:"eq\."\+OFFICIAL_COMMUNITY_ADMIN_HANDLE/);
+  assert.match(worker, /resolveOfficialCommunityAdminId\(env,token\)/);
+  assert.match(worker, /UPDATE communities SET owner_id=\?,updated_at=\? WHERE id=\?/);
+  assert.doesNotMatch(worker, /OFFICIAL_COMMUNITY_ADMIN_ID=/);
+  assert.match(worker, /UPDATE community_members SET role_id=\? WHERE community_id=\? AND role_id=\? AND user_id<>\?/);
+});
+
 
 test("community administrators can manage roles and member moderation without gaining owner-only actions", () => {
   assert.match(html, /isOwner=c\.role==='owner',canManageRoles=isOwner\|\|c\.role==='admin'/);
