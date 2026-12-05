@@ -129,33 +129,40 @@ async function handleSupabaseProxy(request,env){
  const path=url.pathname.replace(/^\/api\/supabase-proxy(?=\/)/,"");
  const method=request.method.toUpperCase();
  const origin=normalizeOrigin(request.headers.get("origin"));
- if(!origin||!allowedOrigins(env).has(origin))return bad("Origin not allowed",403);
+ const hasOriginHeader=Boolean(request.headers.get("origin"));
+ const avatarUuid="[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+ const avatarUploadFilename="avatar-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:jpg|jpeg|png|webp)";
+ const avatarUploadRoute=new RegExp("^/storage/v1/object/avatars/"+avatarUuid+"/"+avatarUploadFilename+"$","i").test(path)&&method==="POST";
+ const avatarPublicReadRoute=new RegExp("^/storage/v1/object/public/avatars/"+avatarUuid+"/[A-Za-z0-9_-]{1,120}\\.(?:jpg|jpeg|png|webp)$","i").test(path)&&method==="GET";
+ if((!origin||!allowedOrigins(env).has(origin))&&!(avatarPublicReadRoute&&!hasOriginHeader))return bad("Origin not allowed",403);
  if(!env.SUPABASE_URL||!env.SUPABASE_ANON_KEY)return bad("Supabase環境変数が未設定です",503);
  const authRoute=/^\/auth\/v1\/[A-Za-z0-9/_-]+$/.test(path);
  const profileRoute=path==="/rest/v1/profiles"&&["GET","POST","PATCH"].includes(method);
  const usernameAuthRoute=path==="/functions/v1/username-auth"&&method==="POST";
- if(!(authRoute&&["GET","POST","PUT","PATCH","DELETE"].includes(method))&&!profileRoute&&!usernameAuthRoute)return bad("Supabase proxy route is not allowed",404);
+ if(!(authRoute&&["GET","POST","PUT","PATCH","DELETE"].includes(method))&&!profileRoute&&!usernameAuthRoute&&!avatarUploadRoute&&!avatarPublicReadRoute)return bad("Supabase proxy route is not allowed",404);
  const headers=new Headers();
- for(const name of ["accept","content-type","prefer","range","x-client-info","x-supabase-api-version","accept-profile","content-profile"]){
+ for(const name of ["accept","content-type","prefer","range","x-client-info","x-supabase-api-version","accept-profile","content-profile","cache-control","x-upsert","x-file-size","x-metadata"]){
   const value=request.headers.get(name);if(value)headers.set(name,value);
  }
  // The Worker validates this origin before proxying; forward it so Supabase Edge Functions
- // can apply their own clientApp-specific origin policy.
- headers.set("origin",origin);
+ // can apply their own clientApp-specific origin policy. Public avatar GETs may be no-CORS
+ // image requests, so they do not require or synthesize an Origin header.
+ if(origin)headers.set("origin",origin);
  const authorization=request.headers.get("authorization");
  if(authorization&&!/^Bearer\s+kuro-sns-cloudflare-proxy$/i.test(authorization))headers.set("authorization",authorization);
  headers.set("apikey",env.SUPABASE_ANON_KEY);
  let requestBody;
  if(!["GET","HEAD"].includes(method)){
+  const maxBodyBytes=avatarUploadRoute?5*1024*1024:1024*1024;
   const declared=Number(request.headers.get("content-length")||0);
-  if(declared>1024*1024)return bad("Request body is too large",413);
+  if(declared>maxBodyBytes)return bad("Request body is too large",413);
   requestBody=await request.arrayBuffer();
-  if(requestBody.byteLength>1024*1024)return bad("Request body is too large",413);
+  if(requestBody.byteLength>maxBodyBytes)return bad("Request body is too large",413);
  }
  const target=env.SUPABASE_URL.replace(/\/$/,"")+path+url.search;
  const upstream=await fetch(target,{method,headers,body:requestBody,redirect:"manual"});
  const responseHeaders=new Headers();
- for(const name of ["content-type","cache-control","content-range","preference-applied","content-location","location","retry-after","x-total-count"]){
+ for(const name of ["content-type","cache-control","content-range","content-length","etag","last-modified","accept-ranges","content-disposition","preference-applied","content-location","location","retry-after","x-total-count"]){
   const value=upstream.headers.get(name);if(value)responseHeaders.set(name,value);
  }
  return new Response(upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:responseHeaders});
