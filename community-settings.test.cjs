@@ -56,7 +56,9 @@ test("local community messages keep their author and respect moderation permissi
   assert.match(html, /chMessages:async i=>\{/);
   assert.match(html, /const mine=m\.uid!=null\?String\(m\.uid\)===String\(d\.user\.id\):String\(m\.handle\|\|'\'\)===String\(d\.user\.handle\|\|'\''\)/);
   assert.match(html, /canDelete:mine\|\|canModerate/);
-  assert.match(html, /sendChMessage:async\(i,b\)=>mut\(d=>\{const message=\{id:uid\(\),uid:d\.user\.id/);\n  assert.match(html, /if\(b\.replyTo\)message\.replyTo=b\.replyTo/);\n  assert.match(html, /reactChMessage:async\(ch,id,emoji\)=>mut/);
+  assert.match(html, /sendChMessage:async\(i,b\)=>mut\(d=>\{const message=\{id:uid\(\),uid:d\.user\.id/);
+  assert.match(html, /if\(b\.replyTo\)message\.replyTo=b\.replyTo/);
+  assert.match(html, /reactChMessage:async\(ch,id,emoji\)=>mut/);
 });
 
 
