@@ -251,14 +251,15 @@ async function notify(env,userId,actorId,kind,text,extra={}){
  await broadcast(env,userId,{type:"notification",notification:{id:notification.id,kind,text,ts:notification.created_at,...extra}});
  return notification;
 }
-async function notifyMentions(env,actor,text,extra={},skipIds=[]){
+async function notifyMentions(env,actor,text,extra={},skipIds=[],allowIds=null){
  const matches=String(text||"").matchAll(/@([A-Za-z0-9_]{3,24})/g);
  const handles=[...new Set([...matches].map(match=>match[1].toLowerCase()))];
  const skipped=new Set([String(actor.id),...(skipIds||[]).map(String)]);
+ const allowed=allowIds===null?null:new Set((allowIds||[]).map(String));
  for(const handle of handles){
   if(handle===String(actor.handle||"").toLowerCase())continue;
   const target=await resolveUserId(env,handle,actor._accessToken);
-  if(!target||skipped.has(String(target)))continue;
+  if(!target||skipped.has(String(target))||(allowed&&!allowed.has(String(target))))continue;
   await notify(env,target,actor.id,"mention",String(actor.name||"ユーザー")+"さんがあなたをメンションしました",{...extra,handle:actor.handle||"",snippet:String(text||"").slice(0,180)});
  }
 }
@@ -624,7 +625,7 @@ async function route(request,env,u){
    await notify(env,recipient.user_id,u.id,"community",u.name+"さんが #"+String(member.channel_name||"チャンネル")+" に投稿しました",{communityId:member.community_id,channelId,handle:u.handle});
    await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:b.text||"",img:b.img||"",ts,senderId:u.id}});
   }
-  await notifyMentions(env,u,messageText,{communityId:member.community_id,channelId},recipients.map(row=>String(row.user_id)));
+  await notifyMentions(env,u,messageText,{communityId:member.community_id,channelId},[],recipients.map(row=>String(row.user_id)));
   return json({id:mid,uid:u.id,name:u.name,handle:u.handle,text:b.text||"",img:b.img||"",ts,mine:true},201);
  }
  x=p.match(/^\/channels\/([^/]+)$/);
