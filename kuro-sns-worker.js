@@ -842,21 +842,37 @@ async function route(request,env,u){
   const groupId=x[1],actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
   const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],targets=[];
+  const note=String(b.message||"").trim().slice(0,300)||"一緒に話しませんか？グループに招待します。";
   for(const handle of handles){const target=await resolveUserId(env,handle,u._accessToken);if(target&&target!==u.id&&!targets.includes(target)&&!(env.DB_SOCIAL&&(await blocked(env,u.id,target)||await blocked(env,target,u.id))))targets.push(target);}
   if(!targets.length)return bad("招待するユーザーを選んでください");
-  const group=await first(stmt(env.DB_GROUP,"SELECT title FROM group_conversations WHERE id=?",groupId));
-  const invited=[];
+  const group=await first(stmt(env.DB_GROUP,"SELECT title,avatar_url FROM group_conversations WHERE id=?",groupId));
+  if(!group)return bad("グループが見つかりません",404);
+  const invited=[],alreadyMember=[],alreadyInvited=[],notFollowing=[];
   for(const target of targets){
+   const follows=env.DB_SOCIAL?await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target)):null;
+   if(!follows){notFollowing.push(target);continue;}
    const active=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,target));
-   if(active)continue;
+   if(active){alreadyMember.push(target);continue;}
    const inviteId=id(),ts=now();
    const inserted=await first(stmt(env.DB_GROUP,"INSERT INTO group_invites(id,group_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,groupId,u.id,target,"pending",ts));
-   if(!inserted)continue;
+   if(!inserted){alreadyInvited.push(target);continue;}
+   let conversation=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE me.user_id=? AND peer.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",u.id,target));
+   let conversationId=conversation?.id||"";
+   if(!conversationId){
+    conversationId=id();
+    await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",conversationId,"direct",null,u.id,ts,ts,"{}"));
+    await run(stmt(env.DB_DM,"INSERT INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",conversationId,u.id,ts,conversationId,target,ts));
+   }
+   const messageId=id(),groupInvite={id:inviteId,groupId,groupName:String(group.title||"グループ"),groupAvatar:String(group.avatar_url||""),inviterId:u.id,inviterName:u.name,inviterHandle:u.handle,inviterAvatar:u.avatar||"",message:note,status:"pending",createdAt:ts};
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,conversationId,u.id,note,"[]",null,JSON.stringify({groupInvite}),ts));
+   await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,conversationId));
+   await run(stmt(env.DB_GROUP,"UPDATE group_invites SET conversation_id=?,message_id=? WHERE id=?",conversationId,messageId,inviteId));
    invited.push(target);
-   if(env.DB_SOCIAL)await notify(env,target,u.id,"dm",u.name+"さんから「"+String(group?.title||"グループ")+"」への招待が届きました",{group:true,groupId,groupInviteId:inviteId});
-   await broadcast(env,target,{type:"group_invite",inviteId,groupId});
+   await notify(env,target,u.id,"dm",u.name+"さんから「"+String(group.title||"グループ")+"」への招待がDMで届きました",{conversationId,group:true,groupId,groupInviteId:inviteId,handle:u.handle});
+   await broadcast(env,target,{type:"message",conversationId,message:{id:messageId,text:note,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",groupInvite}});
+   await broadcast(env,target,{type:"group_invite",inviteId,groupId,conversationId});
   }
-  return json({ok:true,invited},201);
+  return json({ok:true,invited,alreadyMember,alreadyInvited,notFollowing},201);
  }
  if(p==="/group-invites"&&m==="GET"){
   const rows=await all(stmt(env.DB_GROUP,"SELECT i.id,i.group_id,i.inviter_id,i.created_at,g.title AS group_name,g.avatar_url FROM group_invites i JOIN group_conversations g ON g.id=i.group_id WHERE i.invitee_id=? AND i.status='pending' ORDER BY i.created_at DESC LIMIT 50",u.id));
@@ -865,17 +881,29 @@ async function route(request,env,u){
  }
  x=p.match(/^\/group-invites\/([^/]+)$/);
  if(x&&m==="POST"){
-  const invite=await first(stmt(env.DB_GROUP,"SELECT id,group_id,status FROM group_invites WHERE id=? AND invitee_id=?",x[1],u.id));
+  const invite=await first(stmt(env.DB_GROUP,"SELECT i.id,i.group_id,i.inviter_id,i.invitee_id,i.status,i.conversation_id,g.title AS group_name FROM group_invites i JOIN group_conversations g ON g.id=i.group_id WHERE i.id=? AND i.invitee_id=?",x[1],u.id));
   if(!invite||invite.status!=="pending")return bad("この招待は見つからないか、すでに処理されています",404);
   const b=await body(request),action=String(b.action||"");
   if(!["accept","decline"].includes(action))return bad("招待への操作が正しくありません");
+  const ts=now(),nextStatus=action==="accept"?"accepted":"declined";
+  const changed=await first(stmt(env.DB_GROUP,"UPDATE group_invites SET status=?,responded_at=? WHERE id=? AND invitee_id=? AND status='pending' RETURNING id",nextStatus,ts,x[1],u.id));
+  if(!changed)return bad("この招待はすでに処理されています",409);
   if(action==="accept"){
-   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?, 'member',?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role='member',joined_at=excluded.joined_at,left_at=NULL",invite.group_id,u.id,now()));
+   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?, 'member',?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role='member',joined_at=excluded.joined_at,left_at=NULL",invite.group_id,u.id,ts));
    await appendGroupSystemEvent(env,invite.group_id,u.id,{type:"member_joined",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがグループに参加しました"});
+  }else{
+   const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",invite.group_id));
+   for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:invite.group_id});
   }
-  await run(stmt(env.DB_GROUP,"UPDATE group_invites SET status=?,responded_at=? WHERE id=? AND invitee_id=? AND status='pending'",action==="accept"?"accepted":"declined",now(),x[1],u.id));
-  if(action!=="accept"){const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",invite.group_id));for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:invite.group_id});}
-  return json({ok:true,accepted:action==="accept",groupId:invite.group_id});
+  if(invite.conversation_id){
+   const responseId=id(),responseText=action==="accept"?"「"+String(invite.group_name||"グループ")+"」への招待を承認しました。":"「"+String(invite.group_name||"グループ")+"」への招待を辞退しました。";
+   const groupInviteResponse={id:invite.id,groupId:invite.group_id,groupName:String(invite.group_name||"グループ"),action,status:nextStatus};
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",responseId,invite.conversation_id,u.id,responseText,"[]",null,JSON.stringify({groupInviteResponse}),ts));
+   await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,invite.conversation_id));
+   await notify(env,invite.inviter_id,u.id,"dm",u.name+"さんが「"+String(invite.group_name||"グループ")+"」への招待を"+(action==="accept"?"承認しました":"辞退しました"),{conversationId:invite.conversation_id,group:true,groupId:invite.group_id,groupInviteId:invite.id,handle:u.handle});
+   await broadcast(env,invite.inviter_id,{type:"message",conversationId:invite.conversation_id,message:{id:responseId,text:responseText,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",groupInviteResponse}});
+  }
+  return json({ok:true,accepted:action==="accept",status:nextStatus,groupId:invite.group_id});
  }
  x=p.match(/^\/groups\/([^/]+)$/);
  if(x&&m==="PATCH"){
@@ -952,8 +980,17 @@ async function route(request,env,u){
     readByMap.get(String(receipt.message_id)).push({id:receipt.user_id,name:person?.name||"ユーザー",handle:person?.handle||"",avatar:person?.avatar||"",readAt:receipt.read_at});
    }
   }
+  const inviteIds=[...new Set(page.flatMap(row=>{try{const inviteId=JSON.parse(row.payload||"{}").groupInvite?.id;return inviteId?[String(inviteId)]:[]}catch{return[]}}))];
+  const inviteStatuses=new Map();
+  if(inviteIds.length){
+   const marks=inviteIds.map(()=>"?").join(",");
+   const statuses=await all(stmt(env.DB_GROUP,"SELECT id,status FROM group_invites WHERE id IN ("+marks+")",...inviteIds));
+   for(const status of statuses)inviteStatuses.set(String(status.id),String(status.status||"pending"));
+  }
   const items=page.map(row=>{
-   const extras=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.sender_id)),person=profileRow?profileFromRow(profileRow):null;
+   const extras=JSON.parse(row.payload||"{}");
+   if(extras.groupInvite&&inviteStatuses.has(String(extras.groupInvite.id)))extras.groupInvite={...extras.groupInvite,status:inviteStatuses.get(String(extras.groupInvite.id))};
+   const profileRow=profiles.get(String(row.sender_id)),person=profileRow?profileFromRow(profileRow):null;
    const readBy=readByMap.get(String(row.id))||[];
    const readTotal=direct?0:Math.max(0,readTotalMembers.filter(member=>String(member.user_id)!==String(row.sender_id)).length);
    const media=JSON.parse(row.media_json||"[]");return{...extras,id:row.id,uid:row.sender_id,mine:row.sender_id===u.id,name:person?.name||(row.sender_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,media,img:mediaUrl(media[0])||"",ts:row.created_at,edited:!!row.edited_at,readAt:row.read_at||null,readBy,readCount:readBy.length,readTotal,pinned:!!row.pinned,replyTo:row.reply_to||extras.replyTo||null};
