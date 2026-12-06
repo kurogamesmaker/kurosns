@@ -114,7 +114,7 @@ test("GET /channels/:id/messages returns persisted community system-event metada
  });
  const response=await worker.fetch(new Request("https://example.test/api/channels/channel-1/messages",{
   headers:{authorization:"Bearer verified-access-token"}
- }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb});
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_LIKES:new FakeD1()});
  assert.equal(response.status,200);
  const data=await response.json();
  assert.equal(data.items[0].systemEvent.type,"member_joined");
