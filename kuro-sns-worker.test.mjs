@@ -414,8 +414,14 @@ test("POST /groups/:id/members lets any active member add a user and records the
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID));
  const event=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_messages"));
  assert.ok(event);
- assert.equal(JSON.parse(event.args[6]).systemEvent.type,"member_joined");
- assert.match(event.args[3],/さんがグループに参加しました$/);
+ const systemEvent=JSON.parse(event.args[6]).systemEvent;
+ assert.equal(systemEvent.type,"member_added");
+ assert.equal(systemEvent.actorId,USER_ID);
+ assert.equal(systemEvent.actorName,"テストユーザー");
+ assert.equal(systemEvent.targetId,PEER_ID);
+ assert.equal(systemEvent.targetName,"正しい相手の名前");
+ assert.equal(event.args[2],USER_ID);
+ assert.equal(event.args[3],"テストユーザーさんが正しい相手の名前さんをグループに追加しました");
  assert.ok(calls.some(call=>call.url.searchParams.has("username")));
 });
 
@@ -478,27 +484,70 @@ test("PATCH /groups/:id/settings persists group mute preference for the current 
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_member_settings")&&call.args[2]===1));
 });
 
-test("POST /groups/:id/invites creates a pending invitation without adding the invitee",async t=>{
+test("POST /groups/:id/invites returns 503 without all databases instead of saving an undeliverable invite",async t=>{
  mockSupabaseProfiles(t);
  const groupsDb=new FakeD1({
-  firstValue:(sql,args)=>{
-   if(sql.includes("SELECT 1 FROM group_members"))return String(args[1])===USER_ID?{ok:1}:null;
-   if(sql.includes("SELECT title FROM group_conversations"))return {title:"招待テスト"};
-   if(sql.includes("INSERT INTO group_invites"))return {id:"invite-1"};
-   return null;
-  },
-  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:USER_ID}]:[]
+  firstValue:(sql,args)=>sql.includes("SELECT 1 FROM group_members")&&String(args[1])===USER_ID?{ok:1}:null
  });
  const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/invites",{
   method:"POST",
   headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
   body:JSON.stringify({handles:["peer_user"]})
  }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,503);
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_invites")),false);
+});
+
+test("POST /groups/:id/invites stores a DM invitation card and notifies the invitee without adding them",async t=>{
+ mockSupabaseProfiles(t);
+ const avatarUrl="https://example.test/group.png";
+ const groupsDb=new FakeD1({
+  firstValue:(sql,args)=>{
+   if(sql.includes("SELECT 1 FROM group_members"))return String(args[1])===USER_ID?{ok:1}:null;
+   if(sql.includes("SELECT title,avatar_url FROM group_conversations"))return {title:"招待テスト",avatar_url:avatarUrl};
+   if(sql.includes("INSERT INTO group_invites"))return {id:"invite-1"};
+   return null;
+  },
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:USER_ID}]:[]
+ });
+ const dmDb=new FakeD1({
+  firstValue:sql=>sql.includes("JOIN direct_participants peer")?null:null
+ });
+ const socialDb=new FakeD1({
+  firstValue:sql=>{
+   if(sql.includes("FROM follows"))return {ok:1};
+   return null;
+  }
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/invites",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handles:["peer_user"],message:"一緒に参加しませんか？"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb,DB_DM:dmDb,DB_SOCIAL:socialDb});
  assert.equal(response.status,201);
  const data=await response.json();
  assert.deepEqual(data.invited,[PEER_ID]);
- assert.equal(data.invited.length,1);
+ assert.deepEqual(data.alreadyMember,[]);
+ assert.deepEqual(data.alreadyInvited,[]);
+ assert.deepEqual(data.notFollowing,[]);
  assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID),false);
+ const inviteInsert=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_invites"));
+ assert.ok(inviteInsert);
+ assert.equal(dmDb.calls.filter(call=>call.sql.includes("INSERT INTO direct_messages")).length,1);
+ const dmInsert=dmDb.calls.find(call=>call.sql.includes("INSERT INTO direct_messages"));
+ const payload=JSON.parse(dmInsert.args[6]);
+ assert.equal(payload.groupInvite.id,"invite-1");
+ assert.equal(payload.groupInvite.groupId,"group-1");
+ assert.equal(payload.groupInvite.groupName,"招待テスト");
+ assert.equal(payload.groupInvite.groupAvatar,avatarUrl);
+ assert.equal(payload.groupInvite.inviterId,USER_ID);
+ assert.equal(payload.groupInvite.inviterName,"テストユーザー");
+ assert.equal(payload.groupInvite.message,"一緒に参加しませんか？");
+ assert.equal(payload.groupInvite.status,"pending");
+ assert.equal(dmInsert.args[3],"一緒に参加しませんか？");
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("UPDATE direct_conversations SET updated_at=?")));
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_invites SET conversation_id=?,message_id=?")));
+ assert.ok(socialDb.calls.some(call=>call.sql.includes("INSERT INTO notifications")&&call.args[1]===PEER_ID));
 });
 
 test("POST /group-invites/:id accepts invite and records the join event",async t=>{
@@ -516,7 +565,13 @@ test("POST /group-invites/:id accepts invite and records the join event",async t
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===USER_ID));
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_invites SET status=?")&&call.args[0]==="accepted"));
  const event=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_messages"));
- assert.equal(JSON.parse(event.args[6]).systemEvent.type,"member_joined");
+ const systemEvent=JSON.parse(event.args[6]).systemEvent;
+ assert.equal(systemEvent.type,"member_joined");
+ assert.equal(systemEvent.actorId,USER_ID);
+ assert.equal(systemEvent.actorName,"テストユーザー");
+ assert.equal(systemEvent.targetId,USER_ID);
+ assert.equal(systemEvent.targetName,"テストユーザー");
+ assert.equal(event.args[2],USER_ID);
 });
 
 test("POST /groups/:id/pins pins only a message belonging to the active group",async t=>{
