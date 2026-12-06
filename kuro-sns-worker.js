@@ -15,6 +15,33 @@ function extractHashtags(value){
  return [...tags];
 }
 const payload=row=>({...row,...(row.payload?JSON.parse(row.payload):{})});
+const MAX_POST_MEDIA_ITEMS=4;
+const VIDEO_POST_MIME_TYPES=new Set(["video/mp4","video/webm","video/quicktime"]);
+function normalizePostMedia(value){
+ const rows=Array.isArray(value)?value:[];
+ if(rows.length>MAX_POST_MEDIA_ITEMS)throw new Error("投稿に添付できるメディアは最大4件です");
+ return rows.map(item=>{
+  const source=typeof item==="string"?{url:item,type:"image"}:(item&&typeof item==="object"&&!Array.isArray(item)?item:null);
+  if(!source)throw new Error("添付メディアの形式が正しくありません");
+  const url=String(source.url||"").trim();
+  if(!url||url.length>2000)throw new Error("添付メディアのURLが正しくありません");
+  let parsed;
+  try{parsed=new URL(url)}catch{throw new Error("添付メディアのURLが正しくありません")}
+  if(parsed.protocol!=="https:"||parsed.username||parsed.password)throw new Error("添付メディアにはHTTPSのURLを指定してください");
+  const hint=String(source.type||source.resourceType||source.resource_type||"").toLowerCase();
+  const mime=String(source.mime||source.content_type||"").toLowerCase();
+  if(hint&&!["image","video"].includes(hint))throw new Error("投稿には画像または動画のみ添付できます");
+  const video=hint==="video"||mime.startsWith("video/")||/\.(mp4|webm|mov)$/i.test(parsed.pathname);
+  if(video&&mime&&!VIDEO_POST_MIME_TYPES.has(mime))throw new Error("対応していない動画形式です");
+  return{url,type:video?"video":"image"};
+ });
+}
+function readPostMedia(value){
+ let rows=value;
+ if(typeof rows==="string"){try{rows=JSON.parse(rows)}catch{return[]}}
+ if(!Array.isArray(rows))return[];
+ try{return normalizePostMedia(rows)}catch{return[]}
+}
 function normalizeChatMedia(body){
  const values=Array.isArray(body?.media)?body.media:(body?.img?[{url:body.img,type:"image"}]:[]);
  return values.slice(0,6).map(item=>{
@@ -584,24 +611,30 @@ async function route(request,env,u){
    const person=profiles.get(String(row.author_id)),authorProfile=person?profileFromRow(person):null;
    const quotedRow=quoteById.get(String(row.quote_post_id||""))||null;
    const quotedPerson=quotedRow&&profiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
-   const quotedPost=quotedRow?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,img:(JSON.parse(quotedRow.media_json||"[]")[0]||""),ts:quotedRow.created_at}:null;
+    const quotedMedia=quotedRow?readPostMedia(quotedRow.media_json):[];
+    const quotedPost=quotedRow?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
    const reactions=await first(stmt(env.DB_LIKES,"SELECT COUNT(*) AS n FROM post_reactions WHERE post_id=? AND reaction='like'",row.id));
    const saved=!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_bookmarks WHERE user_id=? AND post_id=?",u.id,row.id));
    const replyCount=await first(stmt(env.DB_POSTS,"SELECT COUNT(*) AS n FROM posts WHERE parent_id=?",row.id));
-   items.push({id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,img:(JSON.parse(row.media_json||"[]")[0]||""),ts:row.created_at,likes:reactions?.n||0,reposts:0,liked:!!await first(stmt(env.DB_LIKES,"SELECT 1 FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,row.id)),reposted:!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_reposts WHERE user_id=? AND post_id=?",u.id,row.id)),saved,mine:row.author_id===u.id,replies:Number(replyCount?.n||0),quoteCount:quoteCountById.get(String(row.id))||0,quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost});
+    const media=readPostMedia(row.media_json);
+    items.push({id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,media,img:media[0]?.url||"",ts:row.created_at,likes:reactions?.n||0,reposts:0,liked:!!await first(stmt(env.DB_LIKES,"SELECT 1 FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,row.id)),reposted:!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_reposts WHERE user_id=? AND post_id=?",u.id,row.id)),saved,mine:row.author_id===u.id,replies:Number(replyCount?.n||0),quoteCount:quoteCountById.get(String(row.id))||0,quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost});
   }
   return json({items,next});
  }
  if(p==="/posts"&&m==="POST"){
   const b=await body(request),postId=id(),ts=now(),text=String(b.text||"").slice(0,10000),quotePostId=String(b.quotePostId||"").trim().slice(0,128);
+  const submittedMedia=Array.isArray(b.media)?b.media.slice():[];
+  if(!submittedMedia.length&&b.img)submittedMedia.push(b.img);
+  let media=[];
+  try{media=normalizePostMedia(submittedMedia)}catch(error){return bad(error.message||"添付メディアが正しくありません",400)}
   let quotedRow=null;
   if(quotePostId){
    quotedRow=await first(stmt(env.DB_POSTS,"SELECT id,author_id,parent_id,body,media_json,created_at FROM posts WHERE id=?",quotePostId));
    if(!quotedRow)return bad("引用元の投稿が見つかりません",404);
    if(await blocked(env,u.id,quotedRow.author_id))return bad("この投稿は引用できません",404);
   }
-  if(!text&&!b.img&&!quotePostId)return bad("投稿内容を入力してください");
-  await run(stmt(env.DB_POSTS,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",postId,u.id,b.parent||null,quotePostId||null,text,JSON.stringify(b.img?[b.img]:[]),"{}",ts,ts));
+  if(!text&&!media.length&&!quotePostId)return bad("文章またはメディアを追加してください");
+  await run(stmt(env.DB_POSTS,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",postId,u.id,b.parent||null,quotePostId||null,text,JSON.stringify(media),"{}",ts,ts));
   if(b.parent){
    const parentPost=await first(stmt(env.DB_POSTS,"SELECT author_id FROM posts WHERE id=?",String(b.parent)));
    if(parentPost)await notify(env,parentPost.author_id,u.id,"reply",u.name+"さんがあなたの投稿に返信しました",{postId:String(b.parent),replyPostId:postId,handle:u.handle,snippet:text.slice(0,180)});
@@ -610,10 +643,11 @@ async function route(request,env,u){
   let quotedPost=null;
   if(quotedRow){
    const quotedProfiles=await getSupabaseProfiles(env,u._accessToken,[quotedRow.author_id]),quotedPerson=quotedProfiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
-   quotedPost={id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,img:(JSON.parse(quotedRow.media_json||"[]")[0]||""),ts:quotedRow.created_at};
+    const quotedMedia=readPostMedia(quotedRow.media_json);
+    quotedPost={id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at};
    await notify(env,quotedRow.author_id,u.id,"quote",u.name+"さんがあなたの投稿を引用しました",{postId,quotedPostId:quotePostId,handle:u.handle});
   }
-  return json({id:postId,uid:u.id,name:u.name,handle:u.handle,avatar:u.avatar,text,img:b.img||"",ts,likes:0,reposts:0,liked:false,reposted:false,mine:true,quotePostId:quotePostId||null,quoteCount:0,quotedPost},201);
+  return json({id:postId,uid:u.id,name:u.name,handle:u.handle,avatar:u.avatar,text,media,img:media[0]?.url||"",ts,likes:0,reposts:0,liked:false,reposted:false,mine:true,quotePostId:quotePostId||null,quoteCount:0,quotedPost},201);
  }
  let x=p.match(/^\/posts\/([^/]+)$/);
  if(x&&m==="GET"){
@@ -628,12 +662,13 @@ async function route(request,env,u){
   const profiles=await getSupabaseProfiles(env,u._accessToken,[...new Set(profileIds.map(String))]);
   const author=profiles.get(String(row.author_id)),authorProfile=author?profileFromRow(author):null;
   const quotedPerson=quoteVisible&&profiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
-  const quotedPost=quoteVisible?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,img:(JSON.parse(quotedRow.media_json||"[]")[0]||""),ts:quotedRow.created_at}:null;
+  const quotedMedia=quoteVisible?readPostMedia(quotedRow.media_json):[];
+  const quotedPost=quoteVisible?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
   const quoteCount=await first(stmt(env.DB_POSTS,"SELECT COUNT(*) AS n FROM posts WHERE quote_post_id=?",row.id));
-  const mapReply=item=>{const person=profiles.get(String(item.author_id));const authorData=person?profileFromRow(person):null;const media=JSON.parse(item.media_json||"[]");return{id:item.id,postId:item.parent_id||item.post_id,parent:item.parent_id||null,uid:item.author_id,name:authorData?.name||(item.author_id===u.id?u.name:"ユーザー"),handle:authorData?.handle||"",avatar:authorData?.avatar||"",bio:authorData?.bio||"",text:item.body,img:media[0]||"",ts:item.created_at,mine:item.author_id===u.id,replies:0};};
+  const mapReply=item=>{const person=profiles.get(String(item.author_id));const authorData=person?profileFromRow(person):null;const media=readPostMedia(item.media_json);return{id:item.id,postId:item.parent_id||item.post_id,parent:item.parent_id||null,uid:item.author_id,name:authorData?.name||(item.author_id===u.id?u.name:"ユーザー"),handle:authorData?.handle||"",avatar:authorData?.avatar||"",bio:authorData?.bio||"",text:item.body,media,img:media[0]?.url||"",ts:item.created_at,mine:item.author_id===u.id,replies:0};};
   const replies=[...childPosts.map(mapReply),...legacyComments.map(mapReply)].sort((a,b)=>String(a.ts).localeCompare(String(b.ts))).slice(0,100);
   return json({
-   post:{id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,img:(JSON.parse(row.media_json||"[]")[0]||""),ts:row.created_at,mine:row.author_id===u.id,quoteCount:Number(quoteCount?.n||0),quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost},
+   post:{id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,media:readPostMedia(row.media_json),img:readPostMedia(row.media_json)[0]?.url||"",ts:row.created_at,mine:row.author_id===u.id,quoteCount:Number(quoteCount?.n||0),quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost},
    replies
   });
  }
@@ -1737,7 +1772,25 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
  x=p.match(/^\/users\/([^/]+)\/block$/);
  if(x&&(m==="PUT"||m==="DELETE")){if(m==="PUT")await run(stmt(env.DB_SOCIAL,"INSERT OR IGNORE INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)",u.id,x[1],now()));else await run(stmt(env.DB_SOCIAL,"DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?",u.id,x[1]));return json({ok:true});}
  if(p==="/reports"&&m==="POST"){const b=await body(request);await run(stmt(env.DB_SOCIAL,"INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) VALUES(?,?,?,?,?,?)",id(),u.id,String(b.type||"post"),String(b.id||""),String(b.reason||"その他").slice(0,500),now()));return json({ok:true},201);}
- if(p==="/uploads"&&m==="POST"){if(!env.CLOUDINARY_CLOUD_NAME||!env.CLOUDINARY_UPLOAD_PRESET)return bad("Cloudinary設定が未完了です",503);const form=new FormData();form.append("file",new Blob([await request.arrayBuffer()],{type:request.headers.get("content-type")||"application/octet-stream"}));form.append("upload_preset",env.CLOUDINARY_UPLOAD_PRESET);const r=await fetch("https://api.cloudinary.com/v1_1/"+env.CLOUDINARY_CLOUD_NAME+"/auto/upload",{method:"POST",body:form});const data=await parse(r);if(!r.ok)return bad("Cloudinaryへのアップロードに失敗しました",502);return json({url:data.secure_url});}
+  if(p==="/uploads"&&m==="POST"){
+   if(!env.CLOUDINARY_CLOUD_NAME||!env.CLOUDINARY_UPLOAD_PRESET)return bad("Cloudinary設定が未完了です",503);
+   const contentType=String(request.headers.get("content-type")||"application/octet-stream").split(";")[0].trim().toLowerCase();
+   const isVideo=contentType.startsWith("video/");
+   if(isVideo&&!VIDEO_POST_MIME_TYPES.has(contentType))return bad("動画はMP4・WebM・MOVに対応しています",415);
+   const fileBytes=await request.arrayBuffer();
+   if(!fileBytes.byteLength)return bad("アップロードするファイルが空です",400);
+   if(isVideo&&fileBytes.byteLength>50*1024*1024)return bad("動画は50MB以下にしてください",413);
+   const form=new FormData();
+   form.append("file",new Blob([fileBytes],{type:contentType}));
+   form.append("upload_preset",env.CLOUDINARY_UPLOAD_PRESET);
+   const r=await fetch("https://api.cloudinary.com/v1_1/"+env.CLOUDINARY_CLOUD_NAME+"/auto/upload",{method:"POST",body:form});
+   const data=await parse(r);
+   if(!r.ok)return bad("Cloudinaryへのアップロードに失敗しました",502);
+   if(!data.secure_url)return bad("CloudinaryからメディアURLが返されませんでした",502);
+   const resourceType=String(data.resource_type||(isVideo?"video":""));
+   if(isVideo&&resourceType!=="video")return bad("Cloudinaryで動画として保存できませんでした",502);
+   return json({url:data.secure_url,resourceType,format:String(data.format||""),bytes:Number(data.bytes||fileBytes.byteLength)});
+  }
  return bad("未対応のAPIルートです: "+m+" "+p,404);
 }
 export default {async fetch(request,env){
