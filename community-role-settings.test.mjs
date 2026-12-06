@@ -142,3 +142,69 @@ test("member role assignment accepts a community role id rather than only a buil
  assert.equal(update.args[0],"role-custom");
  assert.equal(update.args[2],TARGET_ID);
 });
+
+test("community owner can rename built-in role display names without changing permission keys",async t=>{
+ mockAuth(t);
+ const originalPermissions={all:true,manageChannels:true,manageMembers:true,manageInvites:true,moderateMessages:true,sendMessages:true,attachFiles:true};
+ const permissionsJson=JSON.stringify(originalPermissions);
+ const db=new FakeD1({firstValue:(sql,args)=>{
+  if(sql.includes("SELECT r.name FROM community_members"))return{name:"owner"};
+  if(sql.includes("SELECT id,name,display_name,color,permissions_json,position,is_default FROM community_roles"))return{
+   id:"role-admin",name:"admin",display_name:null,color:"#EF4444",permissions_json:permissionsJson,position:80,is_default:0
+  };
+  if(sql.includes("lower(COALESCE(NULLIF(display_name,''),name))"))return null;
+  return null;
+ }});
+ const response=await worker.fetch(request("/communities/community-1/roles/role-admin","PATCH",{displayName:"運営チーム"}),baseEnv(db));
+ assert.equal(response.status,200);
+ const role=await response.json();
+ assert.equal(role.name,"admin","the internal permission key must stay admin");
+ assert.equal(role.displayName,"運営チーム");
+ assert.equal(role.isBuiltIn,true);
+ const update=db.calls.find(call=>call.sql.includes("UPDATE community_roles SET name=?,display_name=?,color=?,permissions_json=?"));
+ assert.ok(update);
+ assert.equal(update.args[0],"admin");
+ assert.equal(update.args[1],"運営チーム");
+ assert.equal(update.args[2],"#EF4444");
+ assert.equal(update.args[3],permissionsJson,"renaming must preserve all built-in permissions");
+});
+
+test("community owner can rename the owner role label without changing owner permissions",async t=>{
+ mockAuth(t);
+ const permissionsJson='{"all":true}';
+ const db=new FakeD1({firstValue:(sql,args)=>{
+  if(sql.includes("SELECT r.name FROM community_members"))return{name:"owner"};
+  if(sql.includes("SELECT id,name,display_name,color,permissions_json,position,is_default FROM community_roles"))return{
+   id:"role-owner",name:"owner",display_name:null,color:"#635BFF",permissions_json:permissionsJson,position:100,is_default:0
+  };
+  if(sql.includes("lower(COALESCE(NULLIF(display_name,''),name))"))return null;
+  return null;
+ }});
+ const response=await worker.fetch(request("/communities/community-1/roles/role-owner","PATCH",{displayName:"コミュニティ主催者",color:"#000000",permissions:{sendMessages:false}}),baseEnv(db));
+ assert.equal(response.status,200);
+ const role=await response.json();
+ assert.equal(role.name,"owner");
+ assert.equal(role.displayName,"コミュニティ主催者");
+ const update=db.calls.find(call=>call.sql.includes("UPDATE community_roles SET name=?,display_name=?,color=?,permissions_json=?"));
+ assert.ok(update);
+ assert.equal(update.args[0],"owner");
+ assert.equal(update.args[1],"コミュニティ主催者");
+ assert.equal(update.args[2],"#635BFF","owner color is protected");
+ assert.equal(update.args[3],permissionsJson,"owner permissions are protected");
+});
+
+test("community role listing exposes renamed built-in display names",async t=>{
+ mockAuth(t);
+ const db=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM community_members")?{ok:1}:null,
+  allRows:sql=>sql.includes("SELECT id,name,display_name,color,permissions_json,position,is_default")?[{
+   id:"role-admin",name:"admin",display_name:"運営チーム",color:"#EF4444",
+   permissions_json:'{"all":true}',position:80,is_default:0
+  }]:[]
+ });
+ const response=await worker.fetch(request("/communities/community-1/roles"),baseEnv(db));
+ assert.equal(response.status,200);
+ const roles=await response.json();
+ assert.equal(roles[0].name,"admin");
+ assert.equal(roles[0].displayName,"運営チーム");
+});
