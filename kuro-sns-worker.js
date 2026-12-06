@@ -726,6 +726,7 @@ async function route(request,env,u){
   const targetProfiles=await getSupabaseProfiles(env,u._accessToken,[targetId]),targetRow=targetProfiles.get(String(targetId)),targetProfile=targetRow?profileFromRow(targetRow):null,targetName=targetProfile?.name||"ユーザー";
   await run(stmt(env.DB_GROUP,"UPDATE group_members SET left_at=? WHERE group_id=? AND user_id=? AND left_at IS NULL",now(),groupId,targetId));
   await appendGroupSystemEvent(env,groupId,u.id,{type:"member_removed",actorName:u.name,targetId,targetName,text:u.name+"さんが"+targetName+"さんをグループから削除しました"});
+  await broadcast(env,targetId,{type:"group_removed",groupId});
   return json({ok:true,removed:targetId});
  }
  x=p.match(/^\/groups\/([^/]+)\/settings$/);
