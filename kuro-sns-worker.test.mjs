@@ -501,6 +501,51 @@ test("GET /conversations includes latest message and unread count for group chat
  assert.equal(group.description,"説明");
 });
 
+
+test("POST /conversations/:id/messages stores typed media attachments for group chats",async t=>{
+ mockSupabaseProfiles(t);
+ const dmDb=new FakeD1();
+ const groupDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null,
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/messages",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"添付テスト",media:[
+   {url:"https://cdn.example.test/video.mp4",type:"video",name:"video.mp4",mime:"video/mp4"},
+   {url:"https://cdn.example.test/audio.mp3",type:"audio",name:"audio.mp3",mime:"audio/mpeg"},
+   {url:"https://cdn.example.test/document.pdf",type:"file",name:"document.pdf",mime:"application/pdf"}
+  ]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:groupDb});
+ assert.equal(response.status,201);
+ const insert=groupDb.calls.find(call=>call.sql.includes("INSERT INTO group_messages"));
+ assert.ok(insert);
+ const media=JSON.parse(insert.args[4]);
+ assert.deepEqual(media.map(item=>item.type),["video","audio","file"]);
+ assert.equal((await response.json()).media.length,3);
+});
+
+test("GET /conversations/:id/messages returns typed media attachments",async t=>{
+ mockSupabaseProfiles(t);
+ const groupDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null,
+  allRows:sql=>{
+   if(sql.includes("FROM group_messages m"))return [{
+    id:"message-media-1",group_id:"group-1",sender_id:PEER_ID,body:"添付",media_json:JSON.stringify([{url:"https://cdn.example.test/video.mp4",type:"video",name:"video.mp4"}]),payload:"{}",created_at:123,edited_at:null,read_at:null,pinned:0
+   }];
+   return [];
+  }
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/messages",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:new FakeD1(),DB_GROUP:groupDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items[0].media[0].type,"video");
+ assert.equal(data.items[0].img,"https://cdn.example.test/video.mp4");
+});
+
 function makeAuthGateEnv(){
  const hubs=new Map();
  const REALTIME={
