@@ -1353,7 +1353,8 @@ async function route(request,env,u){
   const target=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],x[2]));
   if(!target)return bad("メンバーが見つかりません",404);
   const requestedRoleId=String(b.roleId||""),requestedRole=String(b.role||"member");
-  const role=requestedRoleId?await first(stmt(env.DB_COMMUNITY,"SELECT id,name FROM community_roles WHERE community_id=? AND id=?",x[1],requestedRoleId)):await first(stmt(env.DB_COMMUNITY,"SELECT id,name FROM community_roles WHERE community_id=? AND name=?",x[1],requestedRole));
+  const roleById=requestedRoleId?await first(stmt(env.DB_COMMUNITY,"SELECT id,name FROM community_roles WHERE community_id=? AND id=?",x[1],requestedRoleId)):null;
+  const role=roleById||await first(stmt(env.DB_COMMUNITY,"SELECT id,name FROM community_roles WHERE community_id=? AND name=?",x[1],requestedRole));
   if(!role)return bad("ロールが見つかりません",404);
   if(target.name==="owner"||role.name==="owner")return bad("オーナーの役割はこの操作では変更できません",403);
   if(actor.name!=="owner"&&(target.name==="admin"||role.name==="admin"))return bad("管理者ロールの変更はオーナーのみ可能です",403);
