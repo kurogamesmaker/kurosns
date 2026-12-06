@@ -394,6 +394,113 @@ test("DELETE /groups/:id/members/:userId lets a member remove the owner and tran
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_conversations SET created_by=?")&&call.args[0]===nextOwnerId));
 });
 
+
+test("PATCH /groups/:id/settings persists group mute preference for the current member",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/settings",{
+  method:"PATCH",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({muted:true})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_member_settings")&&call.args[2]===1));
+});
+
+test("POST /groups/:id/invites creates a pending invitation without adding the invitee",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:(sql,args)=>{
+   if(sql.includes("SELECT 1 FROM group_members"))return String(args[1])===USER_ID?{ok:1}:null;
+   if(sql.includes("SELECT title FROM group_conversations"))return {title:"招待テスト"};
+   if(sql.includes("INSERT INTO group_invites"))return {id:"invite-1"};
+   return null;
+  },
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:USER_ID}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/invites",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handles:["peer_user"]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.deepEqual(data.invited,[PEER_ID]);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_invites")));
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID),false);
+});
+
+test("POST /group-invites/:id accepts a pending invite and adds the current user",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT id,group_id,status FROM group_invites")?{id:"invite-1",group_id:"group-1",status:"pending"}:null,
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:PEER_ID}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/group-invites/invite-1",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({action:"accept"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).accepted,true);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===USER_ID));
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_invites SET status=?")&&call.args[0]==="accepted"));
+});
+
+test("POST /groups/:id/pins pins only a message belonging to the active group",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:sql=>{
+   if(sql.includes("SELECT 1 FROM group_members"))return {ok:1};
+   if(sql.includes("SELECT id FROM group_messages"))return {id:"message-1"};
+   return null;
+  },
+  allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:USER_ID}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/pins",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({messageId:"message-1"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_pins")&&call.args[1]==="message-1"));
+});
+
+test("GET /groups/:id/search requires group membership and searches server history",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null,
+  allRows:sql=>sql.includes("FROM group_messages m")?[{id:"message-1",sender_id:PEER_ID,body:"検索対象",media_json:"[]",payload:"{}",created_at:123,edited_at:null,read_at:null,pinned:0}]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/search?q="+encodeURIComponent("検索対象"),{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items[0].text,"検索対象");
+ assert.equal(data.items[0].uid,PEER_ID);
+});
+
+test("GET /conversations includes latest message and unread count for group chats",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  allRows:sql=>sql.includes("FROM group_conversations g JOIN group_members m")?[{
+   id:"group-1",title:"グループ",avatar_url:"https://example.test/group.png",settings_json:'{"description":"説明"}',
+   last_message_body:"新着メッセージ",last_message_media_json:"[]",unread_count:3,muted:1,updated_at:456
+  }]:[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb,DB_DM:new FakeD1()});
+ assert.equal(response.status,200);
+ const list=await response.json();
+ const group=list.find(item=>item.group);
+ assert.equal(group.last,"新着メッセージ");
+ assert.equal(group.unread,3);
+ assert.equal(group.muted,true);
+ assert.equal(group.description,"説明");
+});
+
 function makeAuthGateEnv(){
  const hubs=new Map();
  const REALTIME={
