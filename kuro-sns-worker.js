@@ -624,12 +624,12 @@ async function route(request,env,u){
   const directItems=direct.map(row=>{
    const peerId=peerByConversation.get(String(row.id)),profileRow=peerId?profiles.get(peerId):null,person=profileRow?profileFromRow(profileRow):null;
    let media=[];try{media=JSON.parse(row.last_message_media_json||"[]")}catch{}
-   const last=String(row.last_message_body||"").trim()||(Array.isArray(media)&&media.length?"[画像]":"");
+   const last=String(row.last_message_body||"").trim()||mediaPreview(media);
    return{id:row.id,name:person?.name||"チャット",handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",last,unread:Number(row.unread_count||0),group:false,ts:row.updated_at};
   });
   const groupItems=groups.map(row=>{
    let media=[],settings={};try{media=JSON.parse(row.last_message_media_json||"[]")}catch{}try{settings=JSON.parse(row.settings_json||"{}")}catch{}
-   const last=String(row.last_message_body||"").trim()||(Array.isArray(media)&&media.length?"[画像]":"");
+   const last=String(row.last_message_body||"").trim()||mediaPreview(media);
    return{id:row.id,name:row.title,group:true,avatar:row.avatar_url||"",description:String(settings.description||""),last,unread:Number(row.unread_count||0),muted:Number(row.muted)===1,ts:row.updated_at};
   });
   return json([...directItems,...groupItems].sort((a,b)=>(b.ts||0)-(a.ts||0)));
