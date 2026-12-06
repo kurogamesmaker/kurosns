@@ -501,11 +501,12 @@ test("POST /groups/:id/invites returns 503 without all databases instead of savi
 test("POST /groups/:id/invites stores a DM invitation card and notifies the invitee without adding them",async t=>{
  mockSupabaseProfiles(t);
  const avatarUrl="https://example.test/group.png";
+ let inviteInsertSeen=false;
  const groupsDb=new FakeD1({
   firstValue:(sql,args)=>{
    if(sql.includes("SELECT 1 FROM group_members"))return String(args[1])===USER_ID?{ok:1}:null;
    if(sql.includes("SELECT title,avatar_url FROM group_conversations"))return {title:"招待テスト",avatar_url:avatarUrl};
-   if(sql.includes("INSERT INTO group_invites"))return {id:"invite-1"};
+   if(sql.includes("INSERT INTO group_invites")){inviteInsertSeen=true;return {id:"invite-1"};}
    return null;
   },
   allRows:sql=>sql.includes("SELECT user_id FROM group_members")?[{user_id:USER_ID}]:[]
@@ -531,8 +532,7 @@ test("POST /groups/:id/invites stores a DM invitation card and notifies the invi
  assert.deepEqual(data.alreadyInvited,[]);
  assert.deepEqual(data.notFollowing,[]);
  assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID),false);
- const inviteInsert=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_invites"));
- assert.ok(inviteInsert);
+ assert.equal(inviteInsertSeen,true);
  assert.equal(dmDb.calls.filter(call=>call.sql.includes("INSERT INTO direct_messages")).length,1);
  const dmInsert=dmDb.calls.find(call=>call.sql.includes("INSERT INTO direct_messages"));
  const payload=JSON.parse(dmInsert.args[6]);
