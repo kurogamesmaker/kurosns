@@ -225,7 +225,7 @@ async function auth(request,env){
  if(!row)throw Object.assign(new Error("Supabaseプロフィールが見つかりません"),{status:404});
  return{id:userId,_accessToken:token,email:authUser.email||"",...profileFromRow(row)};
 }
-const stmt=(db,sql,...args)=>db.prepare(sql).bind(...args);
+const stmt=(db,sql,...args)=>{if(!db||typeof db.prepare!=="function")throw new Error("D1 binding is unavailable for query: "+String(sql||"").slice(0,120));return db.prepare(sql).bind(...args)};
 const all=async s=>(await s.all()).results||[];
 const first=async s=>await s.first();
 const run=async s=>await s.run();
