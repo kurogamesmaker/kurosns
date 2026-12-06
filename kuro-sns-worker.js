@@ -1407,7 +1407,7 @@ async function route(request,env,u){
    const message=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",String((await body(request)).messageId||""),x[1]));
    if(!message)return bad("固定するメッセージが見つかりません",404);
    await run(stmt(env.DB_COMMUNITY,"INSERT OR IGNORE INTO community_pins(channel_id,message_id,pinned_by,created_at) VALUES(?,?,?,?)",x[1],message.id,u.id,now()));
-  }else await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_pins WHERE channel_id=? AND message_id=?",x[1],x[2]);
+  }else await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_pins WHERE channel_id=? AND message_id=?",x[1],x[2]));
   return json({ok:true});
  }
 x=p.match(/^\/channels\/([^/]+)\/messages$/);
