@@ -236,6 +236,47 @@ test("GET /conversations returns the latest direct message preview and unread co
  assert.match(directListSql,/last_message_body/);
 });
 
+test("GET /conversations uses a media preview for direct messages without text",async t=>{
+ mockSupabaseProfiles(t);
+ const dmDb=new FakeD1({allRows:sql=>{
+  if(sql.includes("FROM direct_conversations c"))return [{
+   id:"conversation-media",updated_at:901,last_message_body:"",
+   last_message_media_json:JSON.stringify([{url:"https://cdn.example.test/video.mp4",type:"video",name:"video.mp4"}]),
+   unread_count:1
+  }];
+  if(sql.includes("FROM direct_participants WHERE conversation_id IN"))return [{conversation_id:"conversation-media",user_id:PEER_ID}];
+  return [];
+ }});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb,DB_GROUP:new FakeD1()});
+ assert.equal(response.status,200);
+ const [conversation]=await response.json();
+ assert.equal(conversation.last,"動画");
+ assert.equal(conversation.unread,1);
+});
+
+test("GET /conversations uses a generic count preview for mixed group attachments without text",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({allRows:sql=>sql.includes("FROM group_conversations g JOIN group_members m")?[{
+  id:"group-media",title:"添付テスト",avatar_url:"",settings_json:"{}",
+  last_message_body:"",
+  last_message_media_json:JSON.stringify([
+   {url:"https://cdn.example.test/audio.mp3",type:"audio",name:"audio.mp3"},
+   {url:"https://cdn.example.test/document.pdf",type:"file",name:"document.pdf"}
+  ]),
+  unread_count:2,muted:0,updated_at:902
+ }]:[]});
+ const response=await worker.fetch(new Request("https://example.test/api/conversations",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb,DB_DM:new FakeD1()});
+ assert.equal(response.status,200);
+ const list=await response.json();
+ const group=list.find(item=>item.group);
+ assert.equal(group.last,"添付ファイル（2件）");
+ assert.equal(group.unread,2);
+});
+
 test("GET /posts hydrates each author from Supabase instead of D1 payload",async t=>{
  mockSupabaseProfiles(t);
  const post={id:"post-1",author_id:PEER_ID,parent_id:null,body:"投稿内容",media_json:"[]",payload:"{}",created_at:123};
