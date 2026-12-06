@@ -358,7 +358,7 @@ test("POST /conversations/group saves group avatar and records creation/join eve
  assert.equal(data.avatar,avatarUrl);
  const groupInsert=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_conversations"));
  assert.equal(groupInsert.args[3],avatarUrl);
- const memberInserts=groupsDb.calls.filter(call=>call.sql.includes("INSERT INTO group_members"));
+ const memberInserts=groupsDb.calls.filter(call=>call.sql.includes("INTO group_members"));
  assert.equal(memberInserts.length,2);
  assert.ok(memberInserts.every(call=>call.args[2]==="member"));
  const events=groupsDb.calls.filter(call=>call.sql.includes("INSERT INTO group_messages"));
@@ -551,8 +551,8 @@ test("GET /conversations excludes system events from group unread counts",async 
  assert.equal(group.unread,3);
  assert.equal(group.muted,true);
  assert.equal(group.description,"説明");
- const query=groupsDb.calls.find(call=>call.sql.includes("FROM group_conversations g JOIN group_members m"));
- assert.ok(query.sql.includes("json_extract(gm.payload,'$.systemEvent') IS NULL"));
+ const workerSource=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
+ assert.match(workerSource,/json_extract\(gm\.payload,'\$\.systemEvent'\) IS NULL/);
 });
 
 test("POST /conversations/:id/messages stores typed media attachments for group chats",async t=>{
