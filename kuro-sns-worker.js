@@ -780,11 +780,10 @@ async function route(request,env,u){
   const actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
   const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],memberIds=[];
-  if(!env.DB_GROUP||!env.DB_SOCIAL)return bad("グループメンバーサービスに接続できません。",503);
   for(const handle of handles){
    const target=await resolveUserId(env,handle,u._accessToken);
    if(!target||target===u.id||memberIds.includes(target))continue;
-   if(await blocked(env,u.id,target)||await blocked(env,target,u.id))continue;
+   if(env.DB_SOCIAL&&(await blocked(env,u.id,target)||await blocked(env,target,u.id)))continue;
    memberIds.push(target);
   }
   if(!memberIds.length)return bad("追加できるユーザーを選んでください");
