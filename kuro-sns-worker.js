@@ -59,6 +59,28 @@ async function appendGroupSystemEvent(env,groupId,actorId,event){
  }
  return message;
 }
+async function appendCommunitySystemEvent(env,communityId,actorId,event){
+ const channel=event.channelId
+  ?await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_channels WHERE id=? AND community_id=?",event.channelId,communityId))
+  :await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_channels WHERE community_id=? ORDER BY position ASC,created_at ASC LIMIT 1",communityId));
+ if(!channel)return null;
+ const ts=now(),messageId=id(),systemEvent={
+  type:String(event.type||"community_update").slice(0,40),
+  actorId:String(actorId),
+  actorName:String(event.actorName||"ユーザー").slice(0,60)
+ };
+ if(event.targetId)systemEvent.targetId=String(event.targetId);
+ if(event.targetName)systemEvent.targetName=String(event.targetName).slice(0,60);
+ if(event.oldName!==undefined)systemEvent.oldName=String(event.oldName).slice(0,60);
+ if(event.newName!==undefined)systemEvent.newName=String(event.newName).slice(0,60);
+ const messageText=String(event.text||"コミュニティ情報が更新されました").slice(0,500);
+ await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,channel.id,actorId,messageText,"[]",null,JSON.stringify({systemEvent}),ts));
+ const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=?",communityId));
+ const message={id:messageId,text:messageText,ts,senderId:actorId,systemEvent};
+ for(const recipientId of [...new Set(recipients.map(row=>String(row.user_id)))])
+  await broadcast(env,recipientId,{type:"community_message",communityId,channelId:channel.id,message});
+ return message;
+}
 const CORS_METHODS="GET,POST,PATCH,PUT,DELETE,OPTIONS";
 const CORS_HEADERS="authorization,content-type,apikey,x-client-info,x-supabase-api-version,accept-profile,content-profile,prefer,range";
 function normalizeOrigin(value){
@@ -916,6 +938,37 @@ async function route(request,env,u){
   }
   return json({ok:true,accepted:action==="accept",status:nextStatus,groupId:invite.group_id});
  }
+ x=p.match(/^\/community-invites\/([^/]+)$/);
+ if(x&&m==="POST"){
+  const invite=await first(stmt(env.DB_COMMUNITY,"SELECT i.id,i.community_id,i.inviter_id,i.invitee_id,i.status,i.conversation_id,c.name AS community_name FROM community_member_invites i JOIN communities c ON c.id=i.community_id WHERE i.id=? AND i.invitee_id=?",x[1],u.id));
+  if(!invite||invite.status!=="pending")return bad("この招待は見つからないか、すでに処理されています",404);
+  const b=await body(request),action=String(b.action||"");
+  if(!["accept","decline"].includes(action))return bad("招待への操作が正しくありません");
+  const ts=now();
+  if(action==="accept"){
+   if(await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_bans WHERE community_id=? AND user_id=?",invite.community_id,u.id)))return bad("このコミュニティには参加できません",403);
+   const currentMember=await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_members WHERE community_id=? AND user_id=?",invite.community_id,u.id));
+   const defaultRole=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND is_default=1",invite.community_id));
+   const changed=await first(stmt(env.DB_COMMUNITY,"UPDATE community_member_invites SET status='accepted',responded_at=? WHERE id=? AND invitee_id=? AND status='pending' RETURNING id",ts,x[1],u.id));
+   if(!changed)return bad("この招待はすでに処理されています",409);
+   if(!currentMember){
+    await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_members(community_id,user_id,role_id,joined_at) VALUES(?,?,?,?)",invite.community_id,u.id,defaultRole?.id||null,ts));
+    await appendCommunitySystemEvent(env,invite.community_id,u.id,{type:"member_joined",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがコミュニティに参加しました"});
+   }
+  }else{
+   const changed=await first(stmt(env.DB_COMMUNITY,"UPDATE community_member_invites SET status='declined',responded_at=? WHERE id=? AND invitee_id=? AND status='pending' RETURNING id",ts,x[1],u.id));
+   if(!changed)return bad("この招待はすでに処理されています",409);
+  }
+  const nextStatus=action==="accept"?"accepted":"declined",responseId=id(),responseText=action==="accept"?"「"+String(invite.community_name||"コミュニティ")+"」への招待を承認しました。":"「"+String(invite.community_name||"コミュニティ")+"」への招待を辞退しました。";
+  if(env.DB_DM&&invite.conversation_id){
+   const communityInviteResponse={id:invite.id,communityId:invite.community_id,communityName:String(invite.community_name||"コミュニティ"),action,status:nextStatus};
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",responseId,invite.conversation_id,u.id,responseText,"[]",null,JSON.stringify({communityInviteResponse}),ts));
+   await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,invite.conversation_id));
+   await notify(env,invite.inviter_id,u.id,"dm",u.name+"さんが「"+String(invite.community_name||"コミュニティ")+"」への招待を"+(action==="accept"?"承認しました":"辞退しました"),{conversationId:invite.conversation_id,community:true,communityId:invite.community_id,communityInviteId:invite.id,handle:u.handle});
+   await broadcast(env,invite.inviter_id,{type:"message",conversationId:invite.conversation_id,message:{id:responseId,text:responseText,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",communityInviteResponse}});
+  }
+  return json({ok:true,accepted:action==="accept",status:nextStatus,communityId:invite.community_id});
+ }
  x=p.match(/^\/groups\/([^/]+)$/);
  if(x&&m==="PATCH"){
   const b=await body(request),member=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
@@ -998,9 +1051,17 @@ async function route(request,env,u){
    const statuses=await all(stmt(env.DB_GROUP,"SELECT id,status FROM group_invites WHERE id IN ("+marks+")",...inviteIds));
    for(const status of statuses)inviteStatuses.set(String(status.id),String(status.status||"pending"));
   }
+  const communityInviteIds=[...new Set(page.flatMap(row=>{try{const inviteId=JSON.parse(row.payload||"{}").communityInvite?.id;return inviteId?[String(inviteId)]:[]}catch{return[]}}))];
+  const communityInviteStatuses=new Map();
+  if(communityInviteIds.length){
+   const marks=communityInviteIds.map(()=>"?").join(",");
+   const statuses=await all(stmt(env.DB_COMMUNITY,"SELECT id,status FROM community_member_invites WHERE id IN ("+marks+")",...communityInviteIds));
+   for(const status of statuses)communityInviteStatuses.set(String(status.id),String(status.status||"pending"));
+  }
   const items=page.map(row=>{
    const extras=JSON.parse(row.payload||"{}");
    if(extras.groupInvite&&inviteStatuses.has(String(extras.groupInvite.id)))extras.groupInvite={...extras.groupInvite,status:inviteStatuses.get(String(extras.groupInvite.id))};
+   if(extras.communityInvite&&communityInviteStatuses.has(String(extras.communityInvite.id)))extras.communityInvite={...extras.communityInvite,status:communityInviteStatuses.get(String(extras.communityInvite.id))};
    const profileRow=profiles.get(String(row.sender_id)),person=profileRow?profileFromRow(profileRow):null;
    const readBy=readByMap.get(String(row.id))||[];
    const readTotal=direct?0:Math.max(0,readTotalMembers.filter(member=>String(member.user_id)!==String(row.sender_id)).length);
@@ -1067,7 +1128,7 @@ async function route(request,env,u){
   const available=optedOut?[{id:OFFICIAL_COMMUNITY_ID,name:"KURO SNS 公式コミュニティ",desc:"KURO SNSの公式コミュニティです。お知らせや交流に利用できます。",official:true}]:[];
   return json({items,available});
  }
- if(p==="/communities"&&m==="POST"){const b=await body(request),cid=id(),ts=now(),invite="KURO-"+crypto.randomUUID().slice(0,8).toUpperCase(),rid=id(),chid=id();await run(stmt(env.DB_COMMUNITY,"INSERT INTO communities(id,name,description,owner_id,invite_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",cid,String(b.name||"新しいコミュニティ").slice(0,60),String(b.desc||"").slice(0,500),u.id,invite,ts,ts));const memberRoleId=id();await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_roles(id,community_id,name,permissions_json,is_default) VALUES(?,?,?,?,0)",rid,cid,"owner",JSON.stringify({all:true})));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_roles(id,community_id,name,color,permissions_json,is_default) VALUES(?,?,?,?,?,1)",memberRoleId,cid,"member","#777777",JSON.stringify({sendMessages:true,attachFiles:true})));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_members(community_id,user_id,role_id,joined_at) VALUES(?,?,?,?)",cid,u.id,rid,ts));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_channels(id,community_id,name,position,created_at) VALUES(?,?,?,?,?)",chid,cid,"雑談",0,ts));return json({id:cid,name:b.name,desc:b.desc||"",role:"owner",members:1,invite},201);}
+ if(p==="/communities"&&m==="POST"){const b=await body(request),cid=id(),ts=now(),invite="KURO-"+crypto.randomUUID().slice(0,8).toUpperCase(),rid=id(),chid=id();await run(stmt(env.DB_COMMUNITY,"INSERT INTO communities(id,name,description,owner_id,invite_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",cid,String(b.name||"新しいコミュニティ").slice(0,60),String(b.desc||"").slice(0,500),u.id,invite,ts,ts));const memberRoleId=id();await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_roles(id,community_id,name,permissions_json,is_default) VALUES(?,?,?,?,0)",rid,cid,"owner",JSON.stringify({all:true})));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_roles(id,community_id,name,color,permissions_json,is_default) VALUES(?,?,?,?,?,1)",memberRoleId,cid,"member","#777777",JSON.stringify({sendMessages:true,attachFiles:true})));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_members(community_id,user_id,role_id,joined_at) VALUES(?,?,?,?)",cid,u.id,rid,ts));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_channels(id,community_id,name,position,created_at) VALUES(?,?,?,?,?)",chid,cid,"雑談",0,ts));await appendCommunitySystemEvent(env,cid,u.id,{type:"community_created",actorName:u.name,text:u.name+"さんがコミュニティを作成しました"});return json({id:cid,name:b.name,desc:b.desc||"",role:"owner",members:1,invite},201);}
  if(p==="/communities/official/join"&&m==="POST"){
   const adminId=await ensureOfficialCommunity(env,u._accessToken,u.id);
   if(await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_bans WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id)))return bad("このコミュニティには参加できません",403);
@@ -1089,18 +1150,97 @@ async function route(request,env,u){
    :await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND is_default=1",community.id));
   if(String(community.id)===OFFICIAL_COMMUNITY_ID)await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_opt_outs WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id));
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_members(community_id,user_id,role_id,joined_at) VALUES(?,?,?,?)",community.id,u.id,role?.id||null,now()));
+  await appendCommunitySystemEvent(env,community.id,u.id,{type:"member_joined",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがコミュニティに参加しました"});
   return json({id:community.id,name:community.name,desc:community.description,role:String(community.id)===OFFICIAL_COMMUNITY_ID&&String(u.id)===adminId?"admin":"member",official:String(community.id)===OFFICIAL_COMMUNITY_ID},201);
  }
  x=p.match(/^\/communities\/([^/]+)$/);
- if(x&&m==="PATCH"){const b=await body(request),member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!member||!["owner","admin"].includes(member.name))return bad("コミュニティ編集権限がありません",403);await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET name=COALESCE(?,name),description=COALESCE(?,description),updated_at=? WHERE id=?",b.name?String(b.name).slice(0,60):null,b.desc!=null?String(b.desc).slice(0,500):null,now(),x[1]));return json({ok:true});}
- if(x&&m==="DELETE"){if(String(x[1])===OFFICIAL_COMMUNITY_ID)return bad("公式コミュニティは削除できません",403);const community=await first(stmt(env.DB_COMMUNITY,"SELECT owner_id FROM communities WHERE id=?",x[1]));if(!community)return bad("コミュニティが見つかりません",404);if(community.owner_id!==u.id)return bad("削除できるのはオーナーだけです",403);const channels=await all(stmt(env.DB_COMMUNITY,"SELECT id FROM community_channels WHERE community_id=?",x[1]));for(const channel of channels)await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_messages WHERE channel_id=?",channel.id));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_channels WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_roles WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_invites WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_bans WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM communities WHERE id=?",x[1]));return json({ok:true});}
+ if(x&&m==="PATCH"){const b=await body(request),member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!member||!["owner","admin"].includes(member.name))return bad("コミュニティ編集権限がありません",403);const current=await first(stmt(env.DB_COMMUNITY,"SELECT name FROM communities WHERE id=?",x[1]));const nextName=b.name?String(b.name).slice(0,60):String(current?.name||"");await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET name=COALESCE(?,name),description=COALESCE(?,description),updated_at=? WHERE id=?",b.name?nextName:null,b.desc!=null?String(b.desc).slice(0,500):null,now(),x[1]));if(current&&nextName!==String(current.name||""))await appendCommunitySystemEvent(env,x[1],u.id,{type:"community_renamed",actorName:u.name,oldName:current.name,newName:nextName,text:u.name+"さんがコミュニティ名を「"+current.name+"」から「"+nextName+"」に変更しました"});return json({ok:true});}
+ if(x&&m==="DELETE"){if(String(x[1])===OFFICIAL_COMMUNITY_ID)return bad("公式コミュニティは削除できません",403);const community=await first(stmt(env.DB_COMMUNITY,"SELECT owner_id FROM communities WHERE id=?",x[1]));if(!community)return bad("コミュニティが見つかりません",404);if(community.owner_id!==u.id)return bad("削除できるのはオーナーだけです",403);const channels=await all(stmt(env.DB_COMMUNITY,"SELECT id FROM community_channels WHERE community_id=?",x[1]));for(const channel of channels)await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_messages WHERE channel_id=?",channel.id));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_channels WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_roles WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_invites WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_member_invites WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_bans WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM communities WHERE id=?",x[1]));return json({ok:true});}
  x=p.match(/^\/communities\/([^/]+)\/leave$/);
- if(x&&m==="POST"){const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name AS role FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!member)return bad("参加していません",404);if(String(x[1])===OFFICIAL_COMMUNITY_ID){const adminId=await resolveOfficialCommunityAdminId(env,u._accessToken);if(String(u.id)===adminId)return bad("公式管理者は退出できません",403);await run(stmt(env.DB_COMMUNITY,"INSERT OR REPLACE INTO community_opt_outs(community_id,user_id,left_at) VALUES(?,?,?)",OFFICIAL_COMMUNITY_ID,u.id,now()));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id));return json({ok:true,left:true});}if(member.role==="owner"){const next=await first(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>? ORDER BY joined_at LIMIT 1",x[1],u.id));if(next){const ownerRole=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND name='owner'",x[1]));await run(stmt(env.DB_COMMUNITY,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",ownerRole?.id||null,x[1],next.user_id));await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET owner_id=? WHERE id=?",next.user_id,x[1]));}else{await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_channels WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_roles WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=?",x[1]));await run(stmt(env.DB_COMMUNITY,"DELETE FROM communities WHERE id=?",x[1]));return json({ok:true});}}await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",x[1],u.id));return json({ok:true});}
+ if(x&&m==="POST"){
+  const communityId=x[1],member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name AS role FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",communityId,u.id));
+  if(!member)return bad("参加していません",404);
+  if(String(communityId)===OFFICIAL_COMMUNITY_ID){
+   const adminId=await resolveOfficialCommunityAdminId(env,u._accessToken);
+   if(String(u.id)===adminId)return bad("公式管理者は退出できません",403);
+   await appendCommunitySystemEvent(env,communityId,u.id,{type:"member_left",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがコミュニティから退出しました"});
+   await run(stmt(env.DB_COMMUNITY,"INSERT OR REPLACE INTO community_opt_outs(community_id,user_id,left_at) VALUES(?,?,?)",OFFICIAL_COMMUNITY_ID,u.id,now()));
+   await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id));
+   return json({ok:true,left:true});
+  }
+  if(member.role==="owner"){
+   const next=await first(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>? ORDER BY joined_at LIMIT 1",communityId,u.id));
+   if(next){
+    const ownerRole=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND name='owner'",communityId));
+    await run(stmt(env.DB_COMMUNITY,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",ownerRole?.id||null,communityId,next.user_id));
+    await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET owner_id=? WHERE id=?",next.user_id,communityId));
+   }else{
+    await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_channels WHERE community_id=?",communityId));
+    await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_roles WHERE community_id=?",communityId));
+    await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_member_invites WHERE community_id=?",communityId));
+    await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=?",communityId));
+    await run(stmt(env.DB_COMMUNITY,"DELETE FROM communities WHERE id=?",communityId));
+    return json({ok:true});
+   }
+  }
+  await appendCommunitySystemEvent(env,communityId,u.id,{type:"member_left",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがコミュニティから退出しました"});
+  await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",communityId,u.id));
+  return json({ok:true});
+ }
  x=p.match(/^\/communities\/([^/]+)\/invite$/);
- if(x&&m==="POST"){const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!member||!["owner","admin"].includes(member.name))return bad("招待コードの管理権限がありません",403);const code="KURO-"+crypto.randomUUID().slice(0,8).toUpperCase();await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET invite_code=?,updated_at=? WHERE id=?",code,now(),x[1]));await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_invites(code,community_id,created_by,created_at) VALUES(?,?,?,?)",code,x[1],u.id,now()));return json({invite:code});}
+ if(x&&m==="POST"){
+  const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));
+  if(!member||!["owner","admin"].includes(member.name))return bad("招待コードの管理権限がありません",403);
+  const code="KURO-"+crypto.randomUUID().slice(0,8).toUpperCase();
+  await run(stmt(env.DB_COMMUNITY,"UPDATE communities SET invite_code=?,updated_at=? WHERE id=?",code,now(),x[1]));
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_invites(code,community_id,created_by,created_at) VALUES(?,?,?,?)",code,x[1],u.id,now()));
+  return json({invite:code});
+ }
+ x=p.match(/^\/communities\/([^/]+)\/member-invites$/);
+ if(x&&m==="POST"){
+  const communityId=x[1],actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name,r.permissions_json FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",communityId,u.id));
+  let permissions={};try{permissions=JSON.parse(actor?.permissions_json||"{}")}catch{}
+  if(!actor||!(["owner","admin"].includes(actor.name)||permissions.all===true||permissions.manageInvites===true))return bad("メンバーを招待する権限がありません",403);
+  if(!env.DB_DM)return bad("DMデータベースに接続できません",503);
+  const community=await first(stmt(env.DB_COMMUNITY,"SELECT id,name FROM communities WHERE id=?",communityId));
+  if(!community)return bad("コミュニティが見つかりません",404);
+  const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],targets=[];
+  const note=String(b.message||"").trim().slice(0,300)||"一緒に参加しませんか？コミュニティに招待します。";
+  for(const handle of handles){
+   const target=await resolveUserId(env,handle,u._accessToken);
+   if(target&&target!==u.id&&!targets.includes(target)&&!(env.DB_SOCIAL&&(await blocked(env,u.id,target)||await blocked(env,target,u.id))))targets.push(target);
+  }
+  if(!targets.length)return bad("招待するユーザーを選んでください");
+  const invited=[],alreadyMember=[],alreadyInvited=[],notFollowing=[];
+  for(const target of targets){
+   const follows=env.DB_SOCIAL?await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target)):true;
+   if(!follows){notFollowing.push(target);continue}
+   const active=await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_members WHERE community_id=? AND user_id=?",communityId,target));
+   if(active){alreadyMember.push(target);continue}
+   const inviteId=id(),ts=now();
+   const inserted=await first(stmt(env.DB_COMMUNITY,"INSERT INTO community_member_invites(id,community_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(community_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,communityId,u.id,target,"pending",ts));
+   if(!inserted){alreadyInvited.push(target);continue}
+   const conversation=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE me.user_id=? AND peer.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",u.id,target));
+   let conversationId=conversation?.id||"";
+   if(!conversationId){
+    conversationId=id();
+    await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",conversationId,"direct",null,u.id,ts,ts,"{}"));
+    await run(stmt(env.DB_DM,"INSERT INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",conversationId,u.id,ts,conversationId,target,ts));
+   }
+   const messageId=id(),communityInvite={id:inviteId,communityId,communityName:String(community.name||"コミュニティ"),inviterId:u.id,inviterName:u.name,inviterHandle:u.handle,inviterAvatar:u.avatar||"",message:note,status:"pending",createdAt:ts};
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,conversationId,u.id,note,"[]",null,JSON.stringify({communityInvite}),ts));
+   await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,conversationId));
+   await run(stmt(env.DB_COMMUNITY,"UPDATE community_member_invites SET conversation_id=?,message_id=? WHERE id=?",conversationId,messageId,inviteId));
+   invited.push(target);
+   await notify(env,target,u.id,"dm",u.name+"さんから「"+String(community.name||"コミュニティ")+"」への招待がDMで届きました",{conversationId,community:true,communityId,communityInviteId:inviteId,handle:u.handle});
+   await broadcast(env,target,{type:"message",conversationId,message:{id:messageId,text:note,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",communityInvite}});
+   await broadcast(env,target,{type:"community_invite",inviteId,communityId,conversationId});
+  }
+  return json({ok:true,invited,alreadyMember,alreadyInvited,notFollowing},201);
+ }
  x=p.match(/^\/communities\/([^/]+)\/members\/([^/]+)$/);
- if(x&&m==="PUT"){const adminId=String(x[1])===OFFICIAL_COMMUNITY_ID?await resolveOfficialCommunityAdminId(env,u._accessToken):"",b=await body(request),requestedRole=String(b.role||"member"),actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!actor||!(["owner","admin"].includes(actor.name)))return bad("ロールを変更する権限がありません",403);if(String(x[1])===OFFICIAL_COMMUNITY_ID){if(String(x[2])===adminId&&requestedRole!=="admin")return bad("公式管理者の権限は変更できません",403);if(["owner","admin"].includes(requestedRole)&&String(x[2])!==adminId)return bad("公式管理者は指定されたアカウントに限定されています",403);}const role=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND name=?",x[1],requestedRole));if(!role)return bad("ロールが見つかりません",404);await run(stmt(env.DB_COMMUNITY,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",role.id,x[1],x[2]));return json({ok:true});}
- if(x&&m==="DELETE"){const actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id)),target=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],x[2]));if(!actor||!target||x[2]===u.id||!["owner","admin","moderator"].includes(actor.name))return bad("メンバーを退出させる権限がありません",403);if(actor.name!=="owner"&&target.name!=="member")return bad("同等以上のロールは退出させられません",403);await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",x[1],x[2]));if(url.searchParams.get("ban")==="1")await run(stmt(env.DB_COMMUNITY,"INSERT OR REPLACE INTO community_bans(community_id,user_id,actor_id,created_at) VALUES(?,?,?,?)",x[1],x[2],u.id,now()));return json({ok:true});}
+ if(x&&m==="PUT"){const adminId=String(x[1])===OFFICIAL_COMMUNITY_ID?await resolveOfficialCommunityAdminId(env,u._accessToken):"",b=await body(request),requestedRole=String(b.role||"member"),actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));if(!actor||!(["owner","admin"].includes(actor.name)))return bad("ロールを変更する権限がありません",403);if(String(x[1])===OFFICIAL_COMMUNITY_ID){if(String(x[2])===adminId&&requestedRole!=="admin")return bad("公式管理者の権限は変更できません",403);if(["owner","admin"].includes(requestedRole)&&String(x[2])!==adminId)return bad("公式管理者は指定されたアカウントに限定されています",403);}const role=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND name=?",x[1],requestedRole));if(!role)return bad("ロールが見つかりません",404);await run(stmt(env.DB_COMMUNITY,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",role.id,x[1],x[2]));await appendCommunitySystemEvent(env,x[1],u.id,{type:"member_role_changed",actorName:u.name,targetId:x[2],text:u.name+"さんがメンバーの役職を変更しました"});return json({ok:true});}
+ if(x&&m==="DELETE"){const actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id)),target=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],x[2]));if(!actor||!target||x[2]===u.id||!["owner","admin","moderator"].includes(actor.name))return bad("メンバーを退出させる権限がありません",403);if(actor.name!=="owner"&&target.name!=="member")return bad("同等以上のロールは退出させられません",403);await appendCommunitySystemEvent(env,x[1],u.id,{type:url.searchParams.get("ban")==="1"?"member_banned":"member_removed",actorName:u.name,targetId:x[2],text:u.name+"さんがコミュニティのメンバーを"+(url.searchParams.get("ban")==="1"?"BANしました":"削除しました")});await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_members WHERE community_id=? AND user_id=?",x[1],x[2]));if(url.searchParams.get("ban")==="1")await run(stmt(env.DB_COMMUNITY,"INSERT OR REPLACE INTO community_bans(community_id,user_id,actor_id,created_at) VALUES(?,?,?,?)",x[1],x[2],u.id,now()));return json({ok:true});}
  x=p.match(/^\/communities\/([^/]+)\/bans$/);
  if(x&&m==="GET"){
   const actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));
@@ -1139,7 +1279,7 @@ async function route(request,env,u){
   const hasMore=rows.length>limit,page=rows.slice(0,limit),next=hasMore?{before:page[page.length-1].created_at,beforeId:page[page.length-1].id}:null;
   page.reverse();
   const profiles=await getSupabaseProfiles(env,u._accessToken,page.map(row=>row.author_id));
-  const items=page.map(row=>{const profileRow=profiles.get(String(row.author_id)),person=profileRow?profileFromRow(profileRow):null;return{id:row.id,uid:row.author_id,name:person?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:row.created_at,mine:row.author_id===u.id,replyTo:row.reply_to||null};});
+  const items=page.map(row=>{const profileRow=profiles.get(String(row.author_id)),person=profileRow?profileFromRow(profileRow):null;let extras={};try{extras=JSON.parse(row.payload||"{}")}catch{}return{...extras,id:row.id,uid:row.author_id,name:person?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,img:JSON.parse(row.media_json||"[]")[0]||"",ts:row.created_at,mine:row.author_id===u.id,replyTo:row.reply_to||extras.replyTo||null};});
   return json({items,next});
  }
  if(x&&m==="POST"){
