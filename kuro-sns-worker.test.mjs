@@ -278,6 +278,18 @@ test("POST /conversations reuses the existing direct conversation for the same t
  assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO direct_conversations(")),false);
 });
 
+test("realtime DM, group, and community messages include sender names and avatar URLs",()=>{
+ const source=fs.readFileSync(new URL("./kuro-sns-worker.js",import.meta.url),"utf8");
+ assert.match(source,/function realtimeSenderFields\(user\)/);
+ assert.match(source,/senderAvatar:user\.avatar\|\|""/);
+ assert.match(source,/senderName:user\.name\|\|"ユーザー"/);
+ assert.equal((source.match(/\.\.\.realtimeSenderFields\(u\)/g)||[]).length,5);
+ assert.match(source,/media,ts,\.\.\.realtimeSenderFields\(u\),replyTo:b\.replyTo/);
+ assert.match(source,/media,ts,\.\.\.realtimeSenderFields\(u\),replyTo:replyInfo/);
+ assert.match(source,/text:"【投票】"\+question,ts,\.\.\.realtimeSenderFields\(u\)/);
+ assert.match(source,/text:"【イベント】"\+title,ts,\.\.\.realtimeSenderFields\(u\)/);
+});
+
 test("GET /conversations returns the latest direct message preview and unread count",async t=>{
  mockSupabaseProfiles(t);
  let directListSql="";
