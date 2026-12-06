@@ -343,6 +343,57 @@ test("PATCH /groups/:id still rejects users who are not active group members",as
  assert.equal(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_conversations SET title=?")),false);
 });
 
+
+test("POST /groups/:id/members lets an active member add a followed user",async t=>{
+ const calls=mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT role FROM group_members")?{role:"member"}:null
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/members",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handles:["peer_user"]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.deepEqual(data.added,[PEER_ID]);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID));
+ assert.ok(calls.some(call=>call.url.searchParams.get("username")==="eq.peer_user"));
+});
+
+test("POST /groups/:id/members rejects callers who are not active group members",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/members",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handles:["peer_user"]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,403);
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")),false);
+});
+
+test("DELETE /groups/:id/members/:userId lets a member remove the owner and transfers ownership",async t=>{
+ mockSupabaseProfiles(t);
+ const nextOwnerId="33333333-3333-4333-8333-333333333333";
+ const groupsDb=new FakeD1({
+  firstValue:(sql,args)=>{
+   if(sql.includes("SELECT role FROM group_members"))return args[1]===USER_ID?{role:"member"}:{role:"owner"};
+   if(sql.includes("SELECT user_id FROM group_members"))return {user_id:nextOwnerId};
+   return null;
+  },
+  allRows:[{user_id:PEER_ID},{user_id:nextOwnerId}]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/members/"+PEER_ID,{
+  method:"DELETE",
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_members SET left_at=?")&&call.args[2]===PEER_ID));
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_members SET role='owner'")&&call.args[1]===nextOwnerId));
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_conversations SET created_by=?")&&call.args[0]===nextOwnerId));
+});
+
 function makeAuthGateEnv(){
  const hubs=new Map();
  const REALTIME={
