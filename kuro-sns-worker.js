@@ -434,15 +434,22 @@ async function notify(env,userId,actorId,kind,text,extra={}){
  return notification;
 }
 async function notifyMentions(env,actor,text,extra={},skipIds=[],allowIds=null){
- const matches=String(text||"").matchAll(/@([A-Za-z0-9_]{3,24})/g);
+ const value=String(text||"");
+ const matches=value.matchAll(/@([A-Za-z0-9_]{3,24})/g);
  const handles=[...new Set([...matches].map(match=>match[1].toLowerCase()))];
  const skipped=new Set([String(actor.id),...(skipIds||[]).map(String)]);
  const allowed=allowIds===null?null:new Set((allowIds||[]).map(String));
+ if(/(^|\s)@everyone(?=\s|$)/i.test(value)&&allowed){
+  for(const targetId of allowed){
+   if(skipped.has(String(targetId)))continue;
+   await notify(env,targetId,actor.id,"mention",String(actor.name||"ユーザー")+"さんが全員にメンションしました",{...extra,all:true,handle:actor.handle||"",snippet:value.slice(0,180)});
+  }
+ }
  for(const handle of handles){
-  if(handle===String(actor.handle||"").toLowerCase())continue;
+  if(handle==="everyone"||handle===String(actor.handle||"").toLowerCase())continue;
   const target=await resolveUserId(env,handle,actor._accessToken);
   if(!target||skipped.has(String(target))||(allowed&&!allowed.has(String(target))))continue;
-  await notify(env,target,actor.id,"mention",String(actor.name||"ユーザー")+"さんがあなたをメンションしました",{...extra,handle:actor.handle||"",snippet:String(text||"").slice(0,180)});
+  await notify(env,target,actor.id,"mention",String(actor.name||"ユーザー")+"さんがあなたをメンションしました",{...extra,handle:actor.handle||"",snippet:value.slice(0,180)});
  }
 }
 
@@ -1099,6 +1106,11 @@ async function route(request,env,u){
     if(Number(mute?.muted)!==1)await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle});
     await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:b.text||"",img:mediaUrl(media[0])||"",media,ts,senderId:u.id}});
    }
+   if(b.replyTo&&b.replyTo.id){
+    const parent=await first(stmt(env.DB_GROUP,"SELECT sender_id,body FROM group_messages WHERE id=? AND group_id=? AND deleted_at IS NULL",String(b.replyTo.id),x[1]));
+    if(parent)await notify(env,parent.sender_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{conversationId:x[1],group:true,messageId:mid,replyTo:String(b.replyTo.id),snippet:messageText.slice(0,180)});
+   }
+   await notifyMentions(env,u,messageText,{conversationId:x[1],group:true,messageId:mid},[],recipients.map(row=>String(row.user_id)));
   }
   return json({id:mid,mine:true,name:u.name,text:b.text||"",img:mediaUrl(media[0])||"",media,ts},201);
  }
@@ -1106,7 +1118,22 @@ async function route(request,env,u){
  if(x&&m==="PATCH"){const b=await body(request),direct=await first(stmt(env.DB_DM,"SELECT sender_id FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1]));if(direct){if(direct.sender_id!==u.id)return bad("自分のメッセージだけ編集できます",403);await run(stmt(env.DB_DM,"UPDATE direct_messages SET body=?,edited_at=? WHERE id=?",String(b.text||"").slice(0,5000),now(),x[2]));return json({ok:true});}const group=await first(stmt(env.DB_GROUP,"SELECT sender_id FROM group_messages WHERE id=? AND group_id=?",x[2],x[1]));if(!group)return bad("メッセージが見つかりません",404);if(group.sender_id!==u.id)return bad("自分のメッセージだけ編集できます",403);await run(stmt(env.DB_GROUP,"UPDATE group_messages SET body=?,edited_at=? WHERE id=?",String(b.text||"").slice(0,5000),now(),x[2]));return json({ok:true});}
  if(x&&m==="DELETE"){const direct=await first(stmt(env.DB_DM,"SELECT sender_id FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1]));if(direct){if(direct.sender_id!==u.id)return bad("自分のメッセージだけ削除できます",403);await run(stmt(env.DB_DM,"UPDATE direct_messages SET deleted_at=? WHERE id=?",now(),x[2]));return json({ok:true});}const group=await first(stmt(env.DB_GROUP,"SELECT sender_id FROM group_messages WHERE id=? AND group_id=?",x[2],x[1]));if(!group)return bad("メッセージが見つかりません",404);if(group.sender_id!==u.id)return bad("自分のメッセージだけ削除できます",403);await run(stmt(env.DB_GROUP,"UPDATE group_messages SET deleted_at=? WHERE id=?",now(),x[2]));return json({ok:true});}
  x=p.match(/^\/conversations\/([^/]+)\/messages\/([^/]+)\/reactions$/);
- if(x&&m==="PUT"){const b=await body(request),emoji=String(b.emoji||"❤️"),direct=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1]));if(direct){await run(stmt(env.DB_DM,"INSERT INTO direct_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id,reaction) DO NOTHING",x[2],u.id,emoji,now()));return json({ok:true});}const group=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_messages WHERE id=? AND group_id=?",x[2],x[1]));if(!group)return bad("メッセージが見つかりません",404);await run(stmt(env.DB_GROUP,"INSERT INTO group_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id,reaction) DO NOTHING",x[2],u.id,emoji,now()));return json({ok:true});}
+ if(x&&m==="PUT"){
+  const b=await body(request),emoji=String(b.emoji||"❤️");
+  const direct=await first(stmt(env.DB_DM,"SELECT sender_id FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1]));
+  if(direct){
+   const existing=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
+   await run(stmt(env.DB_DM,"INSERT INTO direct_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id,reaction) DO NOTHING",x[2],u.id,emoji,now()));
+   if(!existing&&direct.sender_id!==u.id)await notify(env,direct.sender_id,u.id,"like",u.name+"さんがあなたのメッセージにリアクションしました",{conversationId:x[1],messageId:x[2],emoji});
+   return json({ok:true});
+  }
+  const group=await first(stmt(env.DB_GROUP,"SELECT sender_id FROM group_messages WHERE id=? AND group_id=?",x[2],x[1]));
+  if(!group)return bad("メッセージが見つかりません",404);
+  const existing=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
+  await run(stmt(env.DB_GROUP,"INSERT INTO group_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id,reaction) DO NOTHING",x[2],u.id,emoji,now()));
+  if(!existing&&group.sender_id!==u.id)await notify(env,group.sender_id,u.id,"like",u.name+"さんがあなたのメッセージにリアクションしました",{conversationId:x[1],group:true,messageId:x[2],emoji});
+  return json({ok:true});
+ }
  x=p.match(/^\/conversations\/([^/]+)\/read$/);
  if(x&&m==="POST"){const ts=now();await run(stmt(env.DB_DM,"UPDATE direct_participants SET last_read_at=? WHERE conversation_id=? AND user_id=?",ts,x[1],u.id));await run(stmt(env.DB_GROUP,"UPDATE group_members SET last_read_at=? WHERE group_id=? AND user_id=?",ts,x[1],u.id));const directMessages=await all(stmt(env.DB_DM,"SELECT id FROM direct_messages WHERE conversation_id=? AND sender_id<>? AND created_at<=?",x[1],u.id,ts));for(const message of directMessages)await run(stmt(env.DB_DM,"INSERT OR IGNORE INTO direct_read_receipts(message_id,user_id,read_at) VALUES(?,?,?)",message.id,u.id,ts));const groupMessages=await all(stmt(env.DB_GROUP,"SELECT id FROM group_messages WHERE group_id=? AND sender_id<>? AND created_at<=?",x[1],u.id,ts));for(const message of groupMessages)await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_read_receipts(message_id,user_id,read_at) VALUES(?,?,?)",message.id,u.id,ts));return json({ok:true});}
  x=p.match(/^\/conversations\/([^/]+)\/notifications\/read$/);
