@@ -1,4 +1,4 @@
-name: KURO SNS community management tests
+name: KURO SNS community management regression tests
 
 on:
   push:
