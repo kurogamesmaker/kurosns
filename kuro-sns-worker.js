@@ -935,28 +935,78 @@ async function route(request,env,u){
    if(!follows){notFollowing.push(target);continue;}
    const active=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,target));
    if(active){alreadyMember.push(target);continue;}
-   const inviteId=id(),ts=now();
-   const inserted=await first(stmt(env.DB_GROUP,"INSERT INTO group_invites(id,group_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,groupId,u.id,target,"pending",ts));
-   if(!inserted){alreadyInvited.push(target);continue;}
-   let conversationId="",messageId="",groupInvite=null;
-   if(env.DB_DM){
-    const conversation=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE me.user_id=? AND peer.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",u.id,target));
-    conversationId=conversation?.id||"";
+
+   // Reuse an earlier pending record when delivery was interrupted after the invite row was saved.
+   let pending=await first(stmt(env.DB_GROUP,"SELECT id,created_at,conversation_id,message_id FROM group_invites WHERE group_id=? AND invitee_id=? AND status='pending' LIMIT 1",groupId,target));
+   let inviteId=String(pending?.id||id()),conversationId=String(pending?.conversation_id||""),messageId="";
+   if(pending?.message_id&&pending?.conversation_id){
+    const delivered=await first(stmt(env.DB_DM,"SELECT id FROM direct_messages WHERE id=? AND conversation_id=?",pending.message_id,pending.conversation_id));
+    if(delivered){alreadyInvited.push(target);continue;}
+   }
+   let stage="invite_record";
+   try{
+    if(!pending){
+     const inserted=await first(stmt(env.DB_GROUP,"INSERT INTO group_invites(id,group_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,groupId,u.id,target,"pending",now()));
+     if(inserted){
+      pending={id:inserted.id,created_at:now(),conversation_id:null,message_id:null};
+      inviteId=String(inserted.id);
+     }else{
+      pending=await first(stmt(env.DB_GROUP,"SELECT id,created_at,conversation_id,message_id FROM group_invites WHERE group_id=? AND invitee_id=? AND status='pending' LIMIT 1",groupId,target));
+      if(!pending)throw new Error("招待レコードを確認できませんでした");
+      inviteId=String(pending.id);
+      if(pending.message_id&&pending.conversation_id){
+       const delivered=await first(stmt(env.DB_DM,"SELECT id FROM direct_messages WHERE id=? AND conversation_id=?",pending.message_id,pending.conversation_id));
+       if(delivered){alreadyInvited.push(target);continue;}
+      }
+      conversationId=String(pending.conversation_id||"");
+     }
+    }
+
+    stage="conversation_lookup";
+    if(conversationId){
+     const valid=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE c.id=? AND me.user_id=? AND peer.user_id=? AND c.kind='direct' LIMIT 1",conversationId,u.id,target));
+     if(!valid)conversationId="";
+    }
+    if(!conversationId){
+     const existing=await first(stmt(env.DB_DM,"SELECT c.id FROM direct_conversations c JOIN direct_participants me ON me.conversation_id=c.id JOIN direct_participants peer ON peer.conversation_id=c.id WHERE me.user_id=? AND peer.user_id=? AND c.kind='direct' ORDER BY c.updated_at DESC,c.created_at DESC LIMIT 1",u.id,target));
+     conversationId=String(existing?.id||"");
+    }
     if(!conversationId){
      conversationId=id();
-     await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",conversationId,"direct",null,u.id,ts,ts,"{}"));
-     await run(stmt(env.DB_DM,"INSERT INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",conversationId,u.id,ts,conversationId,target,ts));
+     await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",conversationId,"direct",null,u.id,now(),now(),"{}"));
     }
-    messageId=id();groupInvite={id:inviteId,groupId,groupName:String(group.title||"グループ"),groupAvatar:String(group.avatar_url||""),inviterId:u.id,inviterName:u.name,inviterHandle:u.handle,inviterAvatar:u.avatar||"",message:note,status:"pending",createdAt:ts};
-    await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,conversationId,u.id,note,"[]",null,JSON.stringify({groupInvite}),ts));
-    await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,conversationId));
-    await run(stmt(env.DB_GROUP,"UPDATE group_invites SET conversation_id=?,message_id=? WHERE id=?",conversationId,messageId,inviteId));
+
+    stage="participants";
+    await run(stmt(env.DB_DM,"INSERT OR IGNORE INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?)",conversationId,u.id,now()));
+    await run(stmt(env.DB_DM,"INSERT OR IGNORE INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?)",conversationId,target,now()));
+
+    stage="message";
+    messageId=id();
+    const createdAt=now();
+    const groupInvite={id:inviteId,groupId,groupName:String(group.title||"グループ"),groupAvatar:String(group.avatar_url||""),inviterId:u.id,inviterName:u.name,inviterHandle:u.handle,inviterAvatar:u.avatar||"",message:note,status:"pending",createdAt};
+    await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,conversationId,u.id,note,"[]",null,JSON.stringify({groupInvite}),createdAt));
+
+    stage="conversation_update";
+    await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",createdAt,conversationId));
+    stage="invite_link";
+    const linked=await run(stmt(env.DB_GROUP,"UPDATE group_invites SET conversation_id=?,message_id=? WHERE id=? AND status='pending'",conversationId,messageId,inviteId));
+    if(linked?.meta&&Number(linked.meta.changes)===0)throw new Error("招待DMを招待レコードに紐付けできませんでした");
+   }catch(error){
+    console.error("[group-invite] DM delivery failed",{stage,groupId,inviteId,error:String(error?.message||error)});
+    return bad("招待DMを保存できませんでした。未配達の招待は再送できます。",503);
    }
+
    invited.push(target);
-   if(env.DB_DM){
+   try{
     await notify(env,target,u.id,"dm",u.name+"さんから「"+String(group.title||"グループ")+"」への招待がDMで届きました",{conversationId,group:true,groupId,groupInviteId:inviteId,handle:u.handle});
-    await broadcast(env,target,{type:"message",conversationId,message:{id:messageId,text:note,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",groupInvite}});
+   }catch(error){
+    console.error("[group-invite] notification failed after DM delivery",{groupId,inviteId,error:String(error?.message||error)});
+   }
+   try{
+    await broadcast(env,target,{type:"message",conversationId,message:{id:messageId,text:note,ts:now(),senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",groupInvite:{id:inviteId,groupId,groupName:String(group.title||"グループ"),groupAvatar:String(group.avatar_url||""),inviterId:u.id,inviterName:u.name,message:note,status:"pending"}}});
     await broadcast(env,target,{type:"group_invite",inviteId,groupId,conversationId});
+   }catch(error){
+    console.error("[group-invite] realtime broadcast failed after DM delivery",{groupId,inviteId,error:String(error?.message||error)});
    }
   }
   return json({ok:true,invited,alreadyMember,alreadyInvited,notFollowing},201);
