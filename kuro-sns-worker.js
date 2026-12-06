@@ -1785,14 +1785,21 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
  }
  if(p==="/notifications"&&m==="GET"){
   const retentionCutoff=Date.now()-30*86400000;
-  const rows=await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? ORDER BY created_at DESC LIMIT 30",u.id,retentionCutoff));
+  const after=String(url.searchParams.get("after")||""),afterId=String(url.searchParams.get("afterId")||"");
+  const limit=Math.min(60,Math.max(1,Number(url.searchParams.get("limit")||30)));
+  const rows=after
+   ?await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? AND (created_at>? OR (created_at=? AND id>?)) ORDER BY created_at ASC,id ASC LIMIT ?",u.id,retentionCutoff,after,after,afterId,limit+1))
+   :await all(stmt(env.DB_SOCIAL,"SELECT * FROM notifications WHERE user_id=? AND created_at>=? ORDER BY created_at DESC,id DESC LIMIT 30",u.id,retentionCutoff));
+  const page=after?rows.slice(0,limit):rows,last=page[page.length-1];
+  const next=after&&rows.length>limit&&last?{after:last.created_at,afterId:last.id}:null;
   const settings=await getNotificationSettings(env,u.id);
-  const allowed=rows.filter(row=>{
+  const allowed=page.filter(row=>{
    const extra=JSON.parse(row.payload||"{}"),content=(String(row.body||"")+" "+String(extra.snippet||"")).toLowerCase();
    return settings.notificationPrefs[row.kind]!==false&&!settings.mutedWords.some(word=>content.includes(word));
   });
   const profiles=await getSupabaseProfiles(env,u._accessToken,allowed.map(row=>row.actor_id));
-  return json(allowed.map(row=>{const extra=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.actor_id)),actor=profileRow?profileFromRow(profileRow):null;const text=row.kind==="follow"?((actor?.name||"ユーザー")+"さんがあなたをフォローしました"):row.body;return{...extra,id:row.id,text,actorId:row.actor_id,actorName:actor?.name||"",actorHandle:actor?.handle||"",actorAvatar:actor?.avatar||"",actorBio:actor?.bio||"",ts:row.created_at,read:!!row.read_at,kind:row.kind};}));
+  const items=allowed.map(row=>{const extra=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.actor_id)),actor=profileRow?profileFromRow(profileRow):null;const text=row.kind==="follow"?((actor?.name||"ユーザー")+"さんがあなたをフォローしました"):row.body;return{...extra,id:row.id,text,actorId:row.actor_id,actorName:actor?.name||"",actorHandle:actor?.handle||"",actorAvatar:actor?.avatar||"",actorBio:actor?.bio||"",ts:row.created_at,read:!!row.read_at,kind:row.kind};});
+  return json(after?{items,next}:items);
  }
  if(p==="/notifications/read"&&m==="POST"){
   // Synchronize every notification ID before changing local read state. The bridge
