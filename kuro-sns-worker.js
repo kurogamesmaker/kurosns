@@ -745,8 +745,8 @@ async function route(request,env,u){
   return json({ok:true,reactions});
  }
  if(p==="/conversations"&&m==="GET"){
-  const direct=await all(stmt(env.DB_DM,"SELECT c.*, (SELECT dm.body FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_body, (SELECT dm.media_json FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_media_json, (SELECT COUNT(*) FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.sender_id<>? AND dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_read_receipts rr WHERE rr.message_id=dm.id AND rr.user_id=p.user_id)) AS unread_count FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC,c.id DESC",u.id,u.id));
-  const groups=await all(stmt(env.DB_GROUP,"SELECT g.*,(SELECT gm.body FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_body,(SELECT gm.media_json FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_media_json,(SELECT COUNT(*) FROM group_messages gm WHERE gm.group_id=g.id AND gm.sender_id<>? AND gm.deleted_at IS NULL AND json_extract(gm.payload,'$.systemEvent') IS NULL AND NOT EXISTS(SELECT 1 FROM group_read_receipts rr WHERE rr.message_id=gm.id AND rr.user_id=m.user_id)) AS unread_count,COALESCE((SELECT muted FROM group_member_settings ms WHERE ms.group_id=g.id AND ms.user_id=m.user_id),0) AS muted FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC",u.id,u.id));
+  const direct=await all(stmt(env.DB_DM,"SELECT c.*, (SELECT dm.body FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_body, (SELECT dm.media_json FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_media_json, (SELECT COUNT(*) FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.sender_id<>? AND dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_read_receipts rr WHERE rr.message_id=dm.id AND rr.user_id=p.user_id)) AS unread_count,p.last_read_at AS last_read_at FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC,c.id DESC",u.id,u.id));
+  const groups=await all(stmt(env.DB_GROUP,"SELECT g.*,(SELECT gm.body FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_body,(SELECT gm.media_json FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_media_json,(SELECT COUNT(*) FROM group_messages gm WHERE gm.group_id=g.id AND gm.sender_id<>? AND gm.deleted_at IS NULL AND json_extract(gm.payload,'$.systemEvent') IS NULL AND NOT EXISTS(SELECT 1 FROM group_read_receipts rr WHERE rr.message_id=gm.id AND rr.user_id=m.user_id)) AS unread_count,m.last_read_at AS last_read_at,COALESCE((SELECT muted FROM group_member_settings ms WHERE ms.group_id=g.id AND ms.user_id=m.user_id),0) AS muted FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC",u.id,u.id));
   let peers=[];
   if(direct.length){
    const marks=direct.map(()=>"?").join(",");
@@ -758,12 +758,12 @@ async function route(request,env,u){
    const peerId=peerByConversation.get(String(row.id)),profileRow=peerId?profiles.get(peerId):null,person=profileRow?profileFromRow(profileRow):null;
    let media=[];try{media=JSON.parse(row.last_message_media_json||"[]")}catch{}
    const last=String(row.last_message_body||"").trim()||mediaPreview(media);
-   return{id:row.id,name:person?.name||"チャット",handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",last,unread:Number(row.unread_count||0),group:false,ts:row.updated_at};
+   return{id:row.id,name:person?.name||"チャット",handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",last,unread:Number(row.unread_count||0),lastReadAt:Number(row.last_read_at||0),group:false,ts:row.updated_at};
   });
   const groupItems=groups.map(row=>{
    let media=[],settings={};try{media=JSON.parse(row.last_message_media_json||"[]")}catch{}try{settings=JSON.parse(row.settings_json||"{}")}catch{}
    const last=String(row.last_message_body||"").trim()||mediaPreview(media);
-   return{id:row.id,name:row.title,group:true,avatar:row.avatar_url||"",description:String(settings.description||""),last,unread:Number(row.unread_count||0),muted:Number(row.muted)===1,ts:row.updated_at};
+   return{id:row.id,name:row.title,group:true,avatar:row.avatar_url||"",description:String(settings.description||""),last,unread:Number(row.unread_count||0),lastReadAt:Number(row.last_read_at||0),muted:Number(row.muted)===1,ts:row.updated_at};
   });
   return json([...directItems,...groupItems].sort((a,b)=>(b.ts||0)-(a.ts||0)));
  }
@@ -1383,7 +1383,7 @@ async function route(request,env,u){
   for(const channel of rows){
    const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted,last_read_at FROM community_channel_settings WHERE channel_id=? AND user_id=?",channel.id,u.id));
    const unread=await first(stmt(env.DB_COMMUNITY,"SELECT COUNT(*) AS count FROM community_messages WHERE channel_id=? AND author_id<>? AND deleted_at IS NULL AND created_at>?",channel.id,u.id,Number(setting?.last_read_at||0)));
-   items.push({id:channel.id,name:channel.name,topic:channel.topic,unread:Number(unread?.count||0),muted:Number(setting?.muted)===1});
+   items.push({id:channel.id,name:channel.name,topic:channel.topic,unread:Number(unread?.count||0),lastReadAt:Number(setting?.last_read_at||0),muted:Number(setting?.muted)===1});
   }
   return json(items);
  }
