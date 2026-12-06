@@ -448,6 +448,24 @@ test("DELETE /groups/:id/members/:userId lets any member remove another member w
  assert.equal(groupsDb.calls.some(call=>call.sql.includes("SET role='owner'")||call.sql.includes("SET created_by=?")),false);
 });
 
+test("DELETE /groups/:id records a member-left system event without owner transfer",async t=>{
+ mockSupabaseProfiles(t);
+ const groupsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null,
+  allRows:[{user_id:PEER_ID}]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1",{
+  method:"DELETE",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb});
+ assert.equal(response.status,200);
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_members SET left_at=?")&&call.args[2]===USER_ID));
+ const event=groupsDb.calls.find(call=>call.sql.includes("INSERT INTO group_messages"));
+ assert.ok(event);
+ assert.equal(JSON.parse(event.args[6]).systemEvent.type,"member_left");
+ assert.match(event.args[3],/さんがグループから退出しました$/);
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("SET role='owner'")||call.sql.includes("SET created_by=?")),false);
+});
+
 test("PATCH /groups/:id/settings persists group mute preference for the current member",async t=>{
  mockSupabaseProfiles(t);
  const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null});
