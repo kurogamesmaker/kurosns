@@ -1521,6 +1521,25 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
    const readers=readBy.get(String(row.id))||[];
    return{...extras,id:row.id,uid:row.author_id,name:person?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:person?.handle||"",avatar:person?.avatar||"",bio:person?.bio||"",text:row.body,img:media[0]?.url||media[0]||"",media,ts:row.created_at,mine:row.author_id===u.id,edited:!!row.edited_at,replyTo:extras.replyTo||row.reply_to||null,pinned:!!row.pinned,reactions:reactions.get(String(row.id))||{},readBy:readers,readCount:readers.length,readTotal:Math.max(0,members.length-(row.author_id===u.id?1:0))};
   });
+  for(const item of items){
+   if(item.pollId){
+    const poll=await first(stmt(env.DB_COMMUNITY,"SELECT * FROM community_polls WHERE id=? AND channel_id=?",String(item.pollId),channelId));
+    if(poll){
+     let options=[];try{options=JSON.parse(poll.options_json||"[]")}catch{}
+     const votes=await all(stmt(env.DB_COMMUNITY,"SELECT option_index,user_id FROM community_poll_votes WHERE poll_id=?",poll.id));
+     const counts={},userVotes=[];for(const vote of votes){const key=String(vote.option_index);counts[key]=(counts[key]||0)+1;if(String(vote.user_id)===String(u.id))userVotes.push(Number(vote.option_index))}
+     item.poll={id:poll.id,question:poll.question,options,allowMultiple:!!poll.allow_multiple,endsAt:poll.ends_at,counts,userVotes,total:votes.length};
+    }
+   }
+   if(item.eventId){
+    const event=await first(stmt(env.DB_COMMUNITY,"SELECT * FROM community_events WHERE id=? AND channel_id=?",String(item.eventId),channelId));
+    if(event){
+     const rsvps=await all(stmt(env.DB_COMMUNITY,"SELECT status,COUNT(*) AS count FROM community_event_rsvps WHERE event_id=? GROUP BY status",event.id));
+     const mine=await first(stmt(env.DB_COMMUNITY,"SELECT status FROM community_event_rsvps WHERE event_id=? AND user_id=?",event.id,u.id));
+     item.event={id:event.id,title:event.title,description:event.description,location:event.location,startsAt:event.starts_at,endsAt:event.ends_at,counts:Object.fromEntries(rsvps.map(row=>[row.status,Number(row.count||0)])),myStatus:mine?.status||""};
+    }
+   }
+  }
   return json({items,next});
  }
  if(x&&m==="POST"){
@@ -1561,6 +1580,58 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   await run(stmt(env.DB_LIKES,"INSERT INTO community_message_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at",x[2],u.id,emoji,now()));
   if(!existing&&message.author_id!==u.id)await notify(env,message.author_id,u.id,"like",u.name+"さんがあなたのコミュニティメッセージにリアクションしました",{communityId:message.community_id,channelId:x[1],messageId:x[2],emoji});
   return json({ok:true});
+ }
+ x=p.match(/^\/communities\/([^/]+)\/polls$/);
+ if(x&&m==="POST"){
+  const b=await body(request),channelId=String(b.channelId||""),member=await first(stmt(env.DB_COMMUNITY,"SELECT cc.id,cc.name,cm.community_id,cr.permissions_json FROM community_channels cc JOIN community_members cm ON cm.community_id=cc.community_id LEFT JOIN community_roles cr ON cr.id=cm.role_id WHERE cc.id=? AND cc.community_id=? AND cm.user_id=?",channelId,x[1],u.id));
+  if(!member)return bad("チャンネルを選択してください",403);
+  const perms=JSON.parse(member.permissions_json||"{}");if(perms.sendMessages===false)return bad("投票を作成する権限がありません",403);
+  const question=String(b.question||"").trim().slice(0,240),options=[...new Set((Array.isArray(b.options)?b.options:[]).map(value=>String(value||"").trim().slice(0,100)).filter(Boolean))].slice(0,8);
+  if(!question||options.length<2)return bad("質問と2つ以上の選択肢を入力してください",400);
+  const pollId=id(),messageId=id(),ts=now(),endsAt=Number(b.endsAt)||null;
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_polls(id,community_id,channel_id,created_by,question,options_json,allow_multiple,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)",pollId,x[1],channelId,u.id,question,JSON.stringify(options),b.allowMultiple?1:0,endsAt,ts));
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,channelId,u.id,"【投票】"+question,"[]",null,JSON.stringify({pollId}),ts));
+  const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>?",x[1],u.id));
+  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しい投票が作成されました",{communityId:x[1],channelId,messageId,pollId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【投票】"+question,ts,senderId:u.id,pollId}})}
+  return json({id:pollId,messageId,question,options,allowMultiple:!!b.allowMultiple,endsAt},201);
+ }
+ x=p.match(/^\/community-polls\/([^/]+)\/votes$/);
+ if(x&&m==="POST"){
+  const poll=await first(stmt(env.DB_COMMUNITY,"SELECT p.*,m.user_id FROM community_polls p JOIN community_members m ON m.community_id=p.community_id AND m.user_id=? WHERE p.id=?",u.id,x[1]));
+  if(!poll)return bad("投票が見つからないか、参加権限がありません",404);
+  if(poll.ends_at&&Number(poll.ends_at)<=now())return bad("この投票は終了しました",409);
+  let options=[];try{options=JSON.parse(poll.options_json||"[]")}catch{}
+  const b=await body(request),selected=[...new Set((Array.isArray(b.options)?b.options:[]).map(Number))];
+  if(!selected.length||selected.some(index=>!Number.isInteger(index)||index<0||index>=options.length))return bad("選択肢が正しくありません",400);
+  if(!Number(poll.allow_multiple)&&selected.length>1)return bad("この投票では1つだけ選択できます",400);
+  await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_poll_votes WHERE poll_id=? AND user_id=?",x[1],u.id));
+  for(const optionIndex of selected)await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_poll_votes(poll_id,option_index,user_id,created_at) VALUES(?,?,?,?)",x[1],optionIndex,u.id,now()));
+  const votes=await all(stmt(env.DB_COMMUNITY,"SELECT option_index,COUNT(*) AS count FROM community_poll_votes WHERE poll_id=? GROUP BY option_index",x[1]));
+  return json({ok:true,counts:Object.fromEntries(votes.map(row=>[String(row.option_index),Number(row.count||0)])),selected});
+ }
+ x=p.match(/^\/communities\/([^/]+)\/events$/);
+ if(x&&m==="POST"){
+  const b=await body(request),channelId=String(b.channelId||""),member=await first(stmt(env.DB_COMMUNITY,"SELECT cc.id,cc.name,cm.community_id,cr.permissions_json FROM community_channels cc JOIN community_members cm ON cm.community_id=cc.community_id LEFT JOIN community_roles cr ON cr.id=cm.role_id WHERE cc.id=? AND cc.community_id=? AND cm.user_id=?",channelId,x[1],u.id));
+  if(!member)return bad("チャンネルを選択してください",403);
+  const perms=JSON.parse(member.permissions_json||"{}");if(perms.sendMessages===false)return bad("イベントを作成する権限がありません",403);
+  const title=String(b.title||"").trim().slice(0,120),description=String(b.description||"").trim().slice(0,1000),location=String(b.location||"").trim().slice(0,180),startsAt=Number(b.startsAt);
+  if(!title||!Number.isFinite(startsAt)||startsAt<=0)return bad("イベント名と開催日時を入力してください",400);
+  const eventId=id(),messageId=id(),ts=now(),endsAt=Number(b.endsAt)||null;
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_events(id,community_id,channel_id,created_by,title,description,location,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",eventId,x[1],channelId,u.id,title,description,location,startsAt,endsAt,ts));
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,channelId,u.id,"【イベント】"+title,"[]",null,JSON.stringify({eventId}),ts));
+  const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>?",x[1],u.id));
+  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しいイベントが告知されました",{communityId:x[1],channelId,messageId,eventId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【イベント】"+title,ts,senderId:u.id,eventId}})}
+  return json({id:eventId,messageId,title,description,location,startsAt,endsAt},201);
+ }
+ x=p.match(/^\/community-events\/([^/]+)\/rsvp$/);
+ if(x&&m==="POST"){
+  const event=await first(stmt(env.DB_COMMUNITY,"SELECT e.id,e.community_id FROM community_events e JOIN community_members m ON m.community_id=e.community_id AND m.user_id=? WHERE e.id=?",u.id,x[1]));
+  if(!event)return bad("イベントが見つからないか、参加権限がありません",404);
+  const b=await body(request),status=String(b.status||"");
+  if(!["going","interested","declined"].includes(status))return bad("参加状況が正しくありません",400);
+  await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_event_rsvps(event_id,user_id,status,updated_at) VALUES(?,?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",x[1],u.id,status,now()));
+  const rows=await all(stmt(env.DB_COMMUNITY,"SELECT status,COUNT(*) AS count FROM community_event_rsvps WHERE event_id=? GROUP BY status",x[1]));
+  return json({ok:true,counts:Object.fromEntries(rows.map(row=>[row.status,Number(row.count||0)])),status});
  }
  x=p.match(/^\/communities\/([^/]+)\/search$/);
  if(x&&m==="GET"){
