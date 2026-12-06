@@ -170,7 +170,8 @@ test("POST /posts stores only UUID and post data, not profile snapshots",async t
  const insert=db.calls.find(call=>call.sql.includes("INSERT INTO posts("));
  assert.ok(insert);
  assert.equal(insert.args[1],USER_ID);
- assert.equal(insert.args[5],"{}");
+ assert.equal(insert.args[3],null);
+ assert.equal(insert.args[6],"{}");
  assert.equal(JSON.stringify(insert.args).includes("テストユーザー"),false);
  assert.equal(JSON.stringify(insert.args).includes("test_user"),false);
 });
@@ -1456,4 +1457,68 @@ test("story tray is rendered at the top of the home feed and scrolls horizontall
  assert.ok(loader.includes("loadStorySeenIds();")&&loader.includes("renderStories();"));
  const renderer=html.slice(html.indexOf("function renderStories()"),html.indexOf("function openStoryComposer"));
  assert.ok(renderer.includes("const mine=h('button','story')")&&renderer.includes("box.appendChild(mine)"));
+});
+
+
+test("GET /posts?tag returns exact hashtag matches, including case-insensitive existing posts",async t=>{
+ mockSupabaseProfiles(t);
+ const candidates=[
+  {id:"tag-1",author_id:PEER_ID,parent_id:null,body:"今日は #Cats と散歩",media_json:"[]",payload:"{}",created_at:300},
+  {id:"tag-2",author_id:PEER_ID,parent_id:null,body:"#catsup は別タグ",media_json:"[]",payload:"{}",created_at:200},
+  {id:"tag-3",author_id:PEER_ID,parent_id:null,body:"#CATS",media_json:"[]",payload:"{}",created_at:100}
+ ];
+ const postsDb=new FakeD1({allRows:sql=>sql.includes("body LIKE")?candidates:[]});
+ const response=await worker.fetch(new Request("https://example.test/api/posts?tag=%23cats",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_LIKES:new FakeD1(),DB_SOCIAL:new FakeD1()});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.deepEqual(data.items.map(item=>item.id),["tag-1","tag-3"]);
+ assert.equal(data.items[0].quoteCount,0);
+});
+
+test("POST /posts accepts a quote reference and notifies the quoted author",async t=>{
+ mockSupabaseProfiles(t);
+ const original={id:"original-post",author_id:PEER_ID,parent_id:null,body:"引用される投稿 #kuro",media_json:"[]",created_at:123};
+ const postsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT id,author_id,parent_id,body,media_json,created_at FROM posts WHERE id=?")?original:null
+ });
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"これは引用です",quotePostId:"original-post"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.equal(data.quotePostId,"original-post");
+ assert.equal(data.quotedPost.id,"original-post");
+ assert.equal(data.quotedPost.handle,"peer_user");
+ const insert=postsDb.calls.find(call=>call.sql.includes("INSERT INTO posts("));
+ assert.ok(insert);
+ assert.equal(insert.args[3],"original-post");
+ const quoteNotice=socialDb.calls.find(call=>call.sql.includes("INSERT INTO notifications")&&call.args[3]==="quote");
+ assert.ok(quoteNotice);
+ assert.equal(quoteNotice.args[1],PEER_ID);
+});
+
+test("POST /posts rejects a missing quote target",async t=>{
+ mockSupabaseProfiles(t);
+ const postsDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"引用",quotePostId:"missing-post"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb});
+ assert.equal(response.status,404);
+ assert.equal(postsDb.calls.some(call=>call.sql.includes("INSERT INTO posts(")),false);
+});
+
+test("KURO SNS frontend exposes server hashtag search and quote post UI",()=>{
+ const html=fs.readFileSync(new URL("./kuro-sns.html",import.meta.url),"utf8");
+ assert.ok(html.includes("feed.tag=normalizeClientHashtag"));
+ assert.ok(html.includes("function openQuoteComposer(post)"));
+ assert.ok(html.includes("quotePostId:String(post.id)"));
+ assert.ok(html.includes("renderQuotedPost(p.quotedPost,p.quoteUnavailable)"));
+ assert.ok(html.includes("['quote','引用']"));
 });
