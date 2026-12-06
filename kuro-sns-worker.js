@@ -876,6 +876,7 @@ async function route(request,env,u){
     await broadcast(env,target,{type:"message",conversationId,message:{id:messageId,text:note,ts,senderId:u.id,name:u.name,handle:u.handle,avatar:u.avatar||"",groupInvite}});
     await broadcast(env,target,{type:"group_invite",inviteId,groupId,conversationId});
    }
+  }
   return json({ok:true,invited,alreadyMember,alreadyInvited,notFollowing},201);
  }
  if(p==="/group-invites"&&m==="GET"){
