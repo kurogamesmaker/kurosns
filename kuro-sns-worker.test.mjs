@@ -147,9 +147,9 @@ function mockSupabaseProfiles(t){
    const idFilter=url.searchParams.get("id");
    const usernameFilter=url.searchParams.get("username");
    if(usernameFilter)return jsonResponse([peerProfile]);
-   if(idFilter==="eq."+USER_ID)return jsonResponse([profileRow]);
-   if(idFilter==="eq."+PEER_ID)return jsonResponse([peerProfile]);
-   if(idFilter&&idFilter.includes(PEER_ID))return jsonResponse([profileRow,peerProfile]);
+   if(idFilter&&idFilter.includes(USER_ID)&&idFilter.includes(PEER_ID))return jsonResponse([profileRow,peerProfile]);
+   if(idFilter&&idFilter.includes(USER_ID))return jsonResponse([profileRow]);
+   if(idFilter&&idFilter.includes(PEER_ID))return jsonResponse([peerProfile]);
    return jsonResponse([]);
   }
   throw new Error("Unexpected Supabase request "+url.pathname);
