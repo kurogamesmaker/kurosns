@@ -1197,16 +1197,17 @@ async function route(request,env,u){
    await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}),ts));
    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET updated_at=? WHERE id=?",ts,x[1]));
    const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND user_id<>? AND left_at IS NULL",x[1],u.id));
+   const notificationRecipientIds=[];
    for(const recipient of recipients){
     const mute=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",x[1],recipient.user_id));
-    if(Number(mute?.muted)!==1)await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle});
+    if(Number(mute?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle})}
     await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:b.text||"",img:mediaUrl(media[0])||"",media,ts,senderId:u.id}});
    }
    if(b.replyTo&&b.replyTo.id){
     const parent=await first(stmt(env.DB_GROUP,"SELECT sender_id,body FROM group_messages WHERE id=? AND group_id=? AND deleted_at IS NULL",String(b.replyTo.id),x[1]));
-    if(parent)await notify(env,parent.sender_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{conversationId:x[1],group:true,messageId:mid,replyTo:String(b.replyTo.id),snippet:messageText.slice(0,180)});
+    if(parent&&notificationRecipientIds.includes(String(parent.sender_id)))await notify(env,parent.sender_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{conversationId:x[1],group:true,messageId:mid,replyTo:String(b.replyTo.id),snippet:messageText.slice(0,180)});
    }
-   await notifyMentions(env,u,messageText,{conversationId:x[1],group:true,messageId:mid},[],recipients.map(row=>String(row.user_id)));
+   await notifyMentions(env,u,messageText,{conversationId:x[1],group:true,messageId:mid},[],notificationRecipientIds);
   }
   return json({id:mid,mine:true,name:u.name,text:b.text||"",img:mediaUrl(media[0])||"",media,ts},201);
  }
@@ -1227,7 +1228,10 @@ async function route(request,env,u){
   if(!group)return bad("メッセージが見つかりません",404);
   const existing=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
   await run(stmt(env.DB_GROUP,"INSERT INTO group_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id,reaction) DO NOTHING",x[2],u.id,emoji,now()));
-  if(!existing&&group.sender_id!==u.id)await notify(env,group.sender_id,u.id,"like",u.name+"さんがあなたのメッセージにリアクションしました",{conversationId:x[1],group:true,messageId:x[2],emoji});
+  if(!existing&&group.sender_id!==u.id){
+   const setting=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",x[1],group.sender_id));
+   if(Number(setting?.muted)!==1)await notify(env,group.sender_id,u.id,"like",u.name+"さんがあなたのメッセージにリアクションしました",{conversationId:x[1],group:true,messageId:x[2],emoji});
+  }
   return json({ok:true});
  }
  x=p.match(/^\/conversations\/([^/]+)\/read$/);
@@ -1645,16 +1649,17 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   if(b.pollId)payload.pollId=String(b.pollId);if(b.eventId)payload.eventId=String(b.eventId);
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,channelId,u.id,messageText,JSON.stringify(media),replyId||null,JSON.stringify(payload),ts));
   const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT m.user_id FROM community_members m JOIN community_channels c ON c.community_id=m.community_id WHERE c.id=? AND m.user_id<>?",channelId,u.id));
+  const notificationRecipientIds=[];
   for(const recipient of recipients){
    const channelSettings=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));
-   if(Number(channelSettings?.muted)!==1)await notify(env,recipient.user_id,u.id,"community",u.name+"さんが #"+String(member.channel_name||"チャンネル")+" に投稿しました",{communityId:member.community_id,channelId,messageId:mid,handle:u.handle});
+   if(Number(channelSettings?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"community",u.name+"さんが #"+String(member.channel_name||"チャンネル")+" に投稿しました",{communityId:member.community_id,channelId,messageId:mid,handle:u.handle})}
    await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:messageText,img:media[0]?.url||media[0]||"",media,ts,senderId:u.id,replyTo:replyInfo,forwardedFrom:payload.forwardedFrom}});
   }
   if(replyId){
    const parent=await first(stmt(env.DB_COMMUNITY,"SELECT author_id,body FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",replyId,channelId));
-   if(parent)await notify(env,parent.author_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{communityId:member.community_id,channelId,messageId:mid,replyTo:replyId,snippet:messageText.slice(0,180)});
+   if(parent&&notificationRecipientIds.includes(String(parent.author_id)))await notify(env,parent.author_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{communityId:member.community_id,channelId,messageId:mid,replyTo:replyId,snippet:messageText.slice(0,180)});
   }
-  await notifyMentions(env,u,messageText,{communityId:member.community_id,channelId,messageId:mid},[],recipients.map(row=>String(row.user_id)));
+  await notifyMentions(env,u,messageText,{communityId:member.community_id,channelId,messageId:mid},[],notificationRecipientIds);
   return json({id:mid,uid:u.id,name:u.name,handle:u.handle,text:messageText,img:media[0]?.url||media[0]||"",media,ts,mine:true,replyTo:replyInfo,forwardedFrom:payload.forwardedFrom},201);
  }
  x=p.match(/^\/channels\/([^/]+)$/);
@@ -1665,12 +1670,15 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
  if(x&&m==="DELETE"){const message=await first(stmt(env.DB_COMMUNITY,"SELECT * FROM community_messages WHERE id=? AND channel_id=?",x[2],x[1]));if(!message)return bad("メッセージが見つかりません",404);const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.permissions_json FROM community_channels c JOIN community_members m ON m.community_id=c.community_id LEFT JOIN community_roles r ON r.id=m.role_id WHERE c.id=? AND m.user_id=?",x[1],u.id));const perms=JSON.parse(member?.permissions_json||"{}");if(message.author_id!==u.id&&!perms.all&&!perms.moderateMessages)return bad("削除権限がありません",403);await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_messages WHERE id=?",x[2]));return json({ok:true});}
  x=p.match(/^\/channels\/([^/]+)\/messages\/([^/]+)\/reactions$/);
  if(x&&m==="PUT"){
-  const message=await first(stmt(env.DB_COMMUNITY,"SELECT m.author_id,c.community_id FROM community_messages m JOIN community_channels c ON c.id=m.channel_id JOIN community_members cm ON cm.community_id=c.community_id AND cm.user_id=? WHERE m.id=? AND m.channel_id=? AND m.deleted_at IS NULL",u.id,x[2],x[1]));
+  const message=await first(stmt(env.DB_COMMUNITY,"SELECT m.author_id,c.community_id,c.id AS channel_id FROM community_messages m JOIN community_channels c ON c.id=m.channel_id JOIN community_members cm ON cm.community_id=c.community_id AND cm.user_id=? WHERE m.id=? AND m.channel_id=? AND m.deleted_at IS NULL",u.id,x[2],x[1]));
   if(!message)return bad("メッセージが見つかりません",404);
   const b=await body(request),emoji=String(b.emoji||"❤️");
   const existing=await first(stmt(env.DB_LIKES,"SELECT reaction FROM community_message_reactions WHERE message_id=? AND user_id=?",x[2],u.id));
   await run(stmt(env.DB_LIKES,"INSERT INTO community_message_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at",x[2],u.id,emoji,now()));
-  if(!existing&&message.author_id!==u.id)await notify(env,message.author_id,u.id,"like",u.name+"さんがあなたのコミュニティメッセージにリアクションしました",{communityId:message.community_id,channelId:x[1],messageId:x[2],emoji});
+  if(!existing&&message.author_id!==u.id){
+   const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",message.channel_id,message.author_id));
+   if(Number(setting?.muted)!==1)await notify(env,message.author_id,u.id,"like",u.name+"さんがあなたのコミュニティメッセージにリアクションしました",{communityId:message.community_id,channelId:x[1],messageId:x[2],emoji});
+  }
   return json({ok:true});
  }
  x=p.match(/^\/communities\/([^/]+)\/polls$/);
