@@ -646,6 +646,36 @@ test("POST /groups/:id/invites stores a DM invitation card and notifies the invi
  assert.ok(socialDb.calls.some(call=>call.sql.includes("INSERT INTO notifications")&&call.args[1]===PEER_ID));
 });
 
+test("POST /groups/:id/invites repairs an orphan pending invite instead of treating it as delivered",async t=>{
+ mockSupabaseProfiles(t);
+ const pendingInvite={id:"orphan-invite-1",created_at:123,conversation_id:null,message_id:null};
+ const groupsDb=new FakeD1({
+  firstValue:(sql,args)=>{
+   if(sql.includes("SELECT 1 FROM group_members"))return String(args[1])===USER_ID?{ok:1}:null;
+   if(sql.includes("SELECT id,created_at,conversation_id,message_id FROM group_invites"))return pendingInvite;
+   if(sql.includes("SELECT title,avatar_url FROM group_conversations"))return {title:"再送テスト",avatar_url:""};
+   return null;
+  }
+ });
+ const dmDb=new FakeD1({
+  firstValue:sql=>sql.includes("JOIN direct_participants peer")?null:null
+ });
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("FROM follows")?{ok:1}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/invites",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({handles:["peer_user"],message:"再送する招待メッセージ"})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_GROUP:groupsDb,DB_DM:dmDb,DB_SOCIAL:socialDb});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.deepEqual(data.invited,[PEER_ID]);
+ assert.deepEqual(data.alreadyInvited,[]);
+ assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_invites")),false);
+ assert.equal(dmDb.calls.filter(call=>call.sql.includes("INSERT INTO direct_messages")).length,1);
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_conversations(")));
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT OR IGNORE INTO direct_participants")));
+ assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_invites SET conversation_id=?,message_id=?")));
+});
+ 
 test("POST /group-invites/:id accepts invite and records the join event",async t=>{
  mockSupabaseProfiles(t);
  const groupsDb=new FakeD1({
