@@ -1762,11 +1762,30 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   const profiles=await getSupabaseProfiles(env,u._accessToken,allowed.map(row=>row.actor_id));
   return json(allowed.map(row=>{const extra=JSON.parse(row.payload||"{}"),profileRow=profiles.get(String(row.actor_id)),actor=profileRow?profileFromRow(profileRow):null;const text=row.kind==="follow"?((actor?.name||"ユーザー")+"さんがあなたをフォローしました"):row.body;return{...extra,id:row.id,text,actorId:row.actor_id,actorName:actor?.name||"",actorHandle:actor?.handle||"",actorAvatar:actor?.avatar||"",actorBio:actor?.bio||"",ts:row.created_at,read:!!row.read_at,kind:row.kind};}));
  }
- if(p==="/notifications/read"&&m==="POST"){await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL",now(),u.id));return json({ok:true});}
+ if(p==="/notifications/read"&&m==="POST"){
+  // Synchronize every notification ID before changing local read state. The bridge
+  // is idempotent and batches IDs, so retries can safely repair partial outages.
+  const rows=await all(stmt(env.DB_SOCIAL,"SELECT id FROM notifications WHERE user_id=? ORDER BY created_at DESC",u.id));
+  const notificationIds=[...new Set(rows.map(row=>String(row.id||"")).filter(value=>PROFILE_UUID.test(value)))];
+  if(notificationIds.length&&!await syncKuroLabNotificationReads(env,u.id,notificationIds)){
+   return bad("KURO LABへの通知既読同期に失敗しました。再度お試しください。",503);
+  }
+  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL",now(),u.id));
+  return json({ok:true,updated:notificationIds.length});
+ }
  x=p.match(/^\/notifications\/([^/]+)\/read$/);
  if(x&&m==="POST"){
-  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL",now(),x[1],u.id));
-  return json({ok:true});
+  const notificationId=String(x[1]||"");
+  if(!PROFILE_UUID.test(notificationId))return bad("通知IDが正しくありません",400);
+  const owned=await first(stmt(env.DB_SOCIAL,"SELECT id FROM notifications WHERE id=? AND user_id=? LIMIT 1",notificationId,u.id));
+  if(!owned)return bad("通知が見つかりません",404);
+  // Send the signed read receipt first. If KURO LAB is unavailable, keep this
+  // notification unread locally so the user can retry instead of splitting state.
+  if(!await syncKuroLabNotificationReads(env,u.id,[notificationId])){
+   return bad("KURO LABへの通知既読同期に失敗しました。再度お試しください。",503);
+  }
+  await run(stmt(env.DB_SOCIAL,"UPDATE notifications SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL",now(),notificationId,u.id));
+  return json({ok:true,updated:1});
  }
  x=p.match(/^\/users\/([^/]+)$/);
  if(x&&m==="GET"){
