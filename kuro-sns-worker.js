@@ -327,6 +327,9 @@ async function handleAuthGate(request,env){
  return bad("Unsupported auth gate operation",400);
 }
 function profile(u){return{id:u.id,name:u.name,handle:u.handle,avatar:u.avatar,bio:u.bio,link:u.link,socials:u.socials||{},kuroId:u.kuroId||""};}
+function realtimeSenderFields(user){
+ return{senderId:user.id,senderName:user.name||"ユーザー",senderHandle:user.handle||"",senderAvatar:user.avatar||"",name:user.name||"ユーザー",handle:user.handle||"",avatar:user.avatar||""};
+}
 async function resolveUserId(env,value,token){
  const raw=String(value||"").trim();
  if(PROFILE_UUID.test(raw)){const row=await getSupabaseProfile(env,token,raw);return row?String(row.id):null;}
@@ -1201,7 +1204,7 @@ async function route(request,env,u){
    const recipients=await all(stmt(env.DB_DM,"SELECT user_id FROM direct_participants WHERE conversation_id=? AND user_id<>?",x[1],u.id));
    for(const recipient of recipients){
     await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからメッセージが届きました",{conversationId:x[1],handle:u.handle});
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,senderId:u.id,replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
    }
   }else{
    const group=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
@@ -1215,7 +1218,7 @@ async function route(request,env,u){
    for(const recipient of recipients){
     const mute=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",x[1],recipient.user_id));
     if(Number(mute?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle})}
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,senderId:u.id,replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
    }
    if(b.replyTo&&b.replyTo.id){
     const parent=await first(stmt(env.DB_GROUP,"SELECT sender_id,body FROM group_messages WHERE id=? AND group_id=? AND deleted_at IS NULL",String(b.replyTo.id),x[1]));
@@ -1689,7 +1692,7 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   for(const recipient of recipients){
    const channelSettings=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));
    if(Number(channelSettings?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"community",u.name+"さんが #"+String(member.channel_name||"チャンネル")+" に投稿しました",{communityId:member.community_id,channelId,messageId:mid,handle:u.handle})}
-   await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:messageText,img:media[0]?.url||media[0]||"",media,ts,senderId:u.id,replyTo:replyInfo,forwardedFrom:payload.forwardedFrom}});
+   await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:messageText,img:media[0]?.url||media[0]||"",media,ts,...realtimeSenderFields(u),replyTo:replyInfo,forwardedFrom:payload.forwardedFrom}});
   }
   if(replyId){
    const parent=await first(stmt(env.DB_COMMUNITY,"SELECT author_id,body FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",replyId,channelId));
@@ -1728,7 +1731,7 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_polls(id,community_id,channel_id,created_by,question,options_json,allow_multiple,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)",pollId,x[1],channelId,u.id,question,JSON.stringify(options),b.allowMultiple?1:0,endsAt,ts));
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,channelId,u.id,"【投票】"+question,"[]",null,JSON.stringify({pollId}),ts));
   const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>?",x[1],u.id));
-  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しい投票が作成されました",{communityId:x[1],channelId,messageId,pollId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【投票】"+question,ts,senderId:u.id,pollId}})}
+  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しい投票が作成されました",{communityId:x[1],channelId,messageId,pollId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【投票】"+question,ts,...realtimeSenderFields(u),pollId}})}
   return json({id:pollId,messageId,question,options,allowMultiple:!!b.allowMultiple,endsAt},201);
  }
  x=p.match(/^\/community-polls\/([^/]+)\/votes$/);
@@ -1756,7 +1759,7 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_events(id,community_id,channel_id,created_by,title,description,location,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",eventId,x[1],channelId,u.id,title,description,location,startsAt,endsAt,ts));
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,channelId,u.id,"【イベント】"+title,"[]",null,JSON.stringify({eventId}),ts));
   const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=? AND user_id<>?",x[1],u.id));
-  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しいイベントが告知されました",{communityId:x[1],channelId,messageId,eventId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【イベント】"+title,ts,senderId:u.id,eventId}})}
+  for(const recipient of recipients){const setting=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));if(Number(setting?.muted)!==1)await notify(env,recipient.user_id,u.id,"community","新しいイベントが告知されました",{communityId:x[1],channelId,messageId,eventId});await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:messageId,text:"【イベント】"+title,ts,...realtimeSenderFields(u),eventId}})}
   return json({id:eventId,messageId,title,description,location,startsAt,endsAt},201);
  }
  x=p.match(/^\/community-events\/([^/]+)\/rsvp$/);
