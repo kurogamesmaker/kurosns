@@ -105,10 +105,9 @@ test("community role list returns stored ids, colors and permission data to memb
 
 test("member role assignment accepts a community role id rather than only a built-in role name",async t=>{
  mockAuth(t);
- const db=new FakeD1({firstValue:sql=>{
-  if(sql.includes("SELECT r.name FROM community_members")&&sql.includes("user_id=?"))return{name:"admin"};
+ const db=new FakeD1({firstValue:(sql,args)=>{
+  if(sql.includes("SELECT r.name FROM community_members")&&sql.includes("user_id=?"))return String(args[1])===USER_ID?{name:"admin"}:{name:"member"};
   if(sql.includes("SELECT id,name FROM community_roles WHERE community_id=? AND id=?"))return{id:"role-custom",name:"イベント担当"};
-  if(sql.includes("SELECT r.name FROM community_members")&&sql.includes("user_id=?")===false)return{name:"member"};
   return null;
  }});
  const response=await worker.fetch(request("/communities/community-1/members/"+TARGET_ID,"PUT",{role:"role-custom",roleId:"role-custom"}),baseEnv(db));
