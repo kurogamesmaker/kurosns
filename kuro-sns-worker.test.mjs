@@ -176,6 +176,68 @@ test("POST /posts stores only UUID and post data, not profile snapshots",async t
  assert.equal(JSON.stringify(insert.args).includes("test_user"),false);
 });
 
+test("POST /posts persists video-only media and preserves video type",async t=>{
+ mockSupabaseProfiles(t);
+ const videoUrl="https://res.cloudinary.com/example/video/upload/v1/posts/clip.mp4";
+ const db=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"",media:[{url:videoUrl,type:"video",resourceType:"video"}]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:db});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.equal(data.img,videoUrl);
+ assert.deepEqual(data.media,[{url:videoUrl,type:"video"}]);
+ const insert=db.calls.find(call=>call.sql.includes("INSERT INTO posts("));
+ assert.ok(insert);
+ assert.deepEqual(JSON.parse(insert.args[5]),[{url:videoUrl,type:"video"}]);
+});
+
+test("POST /posts stores text and video together",async t=>{
+ mockSupabaseProfiles(t);
+ const videoUrl="https://res.cloudinary.com/example/video/upload/v1/posts/captioned.mp4";
+ const db=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
+  body:JSON.stringify({text:"動画付き投稿",media:[{url:videoUrl,type:"video"}]})
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:db});
+ assert.equal(response.status,201);
+ const data=await response.json();
+ assert.equal(data.text,"動画付き投稿");
+ assert.equal(data.media[0].type,"video");
+});
+
+test("POST /uploads uses Cloudinary auto upload and returns video resource metadata",async t=>{
+ const originalFetch=globalThis.fetch,cloudinaryCalls=[];
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.pathname==="/auth/v1/user")return jsonResponse(authUser);
+  if(url.hostname==="api.cloudinary.com"){
+   cloudinaryCalls.push({url,init});
+   const file=init.body&&init.body.get("file");
+   assert.equal(file.type,"video/mp4");
+   assert.equal(init.body.get("upload_preset"),"test-preset");
+   return jsonResponse({secure_url:"https://res.cloudinary.com/test/video/upload/clip.mp4",resource_type:"video",format:"mp4",bytes:4});
+  }
+  throw new Error("Unexpected request "+url.href);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const response=await worker.fetch(new Request("https://example.test/api/uploads",{
+  method:"POST",
+  headers:{authorization:"Bearer verified-access-token","content-type":"video/mp4"},
+  body:new Uint8Array([0,1,2,3])
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,CLOUDINARY_CLOUD_NAME:"test-cloud",CLOUDINARY_UPLOAD_PRESET:"test-preset"});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.resourceType,"video");
+ assert.equal(data.format,"mp4");
+ assert.equal(data.url,"https://res.cloudinary.com/test/video/upload/clip.mp4");
+ assert.equal(cloudinaryCalls.length,1);
+ assert.match(cloudinaryCalls[0].url.pathname,/\/test-cloud\/auto\/upload$/);
+});
+
 test("POST /conversations resolves peer username using Supabase token and stores no profile",async t=>{
  const calls=mockSupabaseProfiles(t);
  const db=new FakeD1();
@@ -294,6 +356,40 @@ test("GET /posts hydrates each author from Supabase instead of D1 payload",async
  assert.equal(data.items[0].handle,"peer_user");
  assert.equal(data.items[0].avatar,"https://example.test/avatar.png");
  assert.equal(data.items[0].bio,"Supabaseから取得した自己紹介");
+});
+
+test("GET /posts returns typed video media to the timeline",async t=>{
+ mockSupabaseProfiles(t);
+ const videoUrl="https://res.cloudinary.com/example/video/upload/v1/posts/feed.mp4";
+ const post={id:"video-post-1",author_id:PEER_ID,parent_id:null,body:"動画投稿",media_json:JSON.stringify([{url:videoUrl,type:"video"}]),payload:"{}",created_at:456};
+ const postsDb=new FakeD1({
+  allRows:sql=>sql.includes("FROM posts WHERE parent_id IS NULL")?[post]:[],
+  firstValue:sql=>sql.includes("COUNT(*)")?{n:0}:null
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/posts",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_LIKES:new FakeD1(),DB_SOCIAL:new FakeD1()});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items[0].img,videoUrl);
+ assert.deepEqual(data.items[0].media,[{url:videoUrl,type:"video"}]);
+});
+
+test("GET /posts/:id returns typed media for post detail and quoted previews",async t=>{
+ mockSupabaseProfiles(t);
+ const videoUrl="https://res.cloudinary.com/example/video/upload/v1/posts/detail.mp4";
+ const post={id:"video-post-detail",author_id:PEER_ID,parent_id:null,body:"動画詳細",media_json:JSON.stringify([{url:videoUrl,type:"video"}]),payload:"{}",created_at:789};
+ const postsDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT * FROM posts WHERE id=?")?post:sql.includes("COUNT(*)")?{n:0}:null,
+  allRows:()=>[]
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/posts/video-post-detail",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_COMMENTS:new FakeD1()});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.deepEqual(data.post.media,[{url:videoUrl,type:"video"}]);
+ assert.equal(data.post.img,videoUrl);
 });
 
 test("GET /users/:handle counts only top-level posts from the posts database",async t=>{
