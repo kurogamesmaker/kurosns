@@ -1483,16 +1483,22 @@ async function route(request,env,u){
   const profiles=await getSupabaseProfiles(env,u._accessToken,rows.map(row=>row.author_id));
   return json({items:rows.map(row=>{const profile=profiles.get(String(row.author_id)),person=profile?profileFromRow(profile):null;let media=[];try{media=JSON.parse(row.media_json||"[]")}catch{}return{id:row.message_id,text:row.body,media,img:media[0]?.url||media[0]||"",name:person?.name||"ユーザー",handle:person?.handle||"",avatar:person?.avatar||"",pinnedBy:row.pinned_by,createdAt:row.created_at,messageCreatedAt:row.message_created_at}})});
  }
- x=p.match(/^\/channels\/([^/]+)\/pins\/([^/]+)$/);
- if(x&&(m==="POST"||m==="DELETE")){
+ x=p.match(/^\/channels\/([^/]+)\/pins$/);
+ if(x&&m==="POST"){
   const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name AS role,r.permissions_json FROM community_channels c JOIN community_members m ON m.community_id=c.community_id LEFT JOIN community_roles r ON r.id=m.role_id WHERE c.id=? AND m.user_id=?",x[1],u.id));
   const perms=JSON.parse(member?.permissions_json||"{}");
   if(!member||(!["owner","admin"].includes(member.role)&&!perms.all&&!perms.moderateMessages))return bad("メッセージを固定できるのは管理者のみです",403);
-  if(m==="POST"){
-   const message=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",String((await body(request)).messageId||""),x[1]));
-   if(!message)return bad("固定するメッセージが見つかりません",404);
-   await run(stmt(env.DB_COMMUNITY,"INSERT OR IGNORE INTO community_pins(channel_id,message_id,pinned_by,created_at) VALUES(?,?,?,?)",x[1],message.id,u.id,now()));
-  }else await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_pins WHERE channel_id=? AND message_id=?",x[1],x[2]));
+  const b=await body(request),message=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",String(b.messageId||""),x[1]));
+  if(!message)return bad("固定するメッセージが見つかりません",404);
+  await run(stmt(env.DB_COMMUNITY,"INSERT OR IGNORE INTO community_pins(channel_id,message_id,pinned_by,created_at) VALUES(?,?,?,?)",x[1],message.id,u.id,now()));
+  return json({ok:true});
+ }
+ x=p.match(/^\/channels\/([^/]+)\/pins\/([^/]+)$/);
+ if(x&&m==="DELETE"){
+  const member=await first(stmt(env.DB_COMMUNITY,"SELECT r.name AS role,r.permissions_json FROM community_channels c JOIN community_members m ON m.community_id=c.community_id LEFT JOIN community_roles r ON r.id=m.role_id WHERE c.id=? AND m.user_id=?",x[1],u.id));
+  const perms=JSON.parse(member?.permissions_json||"{}");
+  if(!member||(!["owner","admin"].includes(member.role)&&!perms.all&&!perms.moderateMessages))return bad("メッセージを固定できるのは管理者のみです",403);
+  await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_pins WHERE channel_id=? AND message_id=?",x[1],x[2]));
   return json({ok:true});
  }
 x=p.match(/^\/channels\/([^/]+)\/messages$/);
