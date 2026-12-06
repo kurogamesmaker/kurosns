@@ -25,6 +25,27 @@ function mediaPreview(media){
  }
  return `添付ファイル（${items.length}件）`;
 }
+async function appendGroupSystemEvent(env,groupId,actorId,event){
+ const ts=now(),messageId=id(),systemEvent={
+  type:String(event.type||"group_update").slice(0,40),
+  actorId:String(actorId),
+  actorName:String(event.actorName||"ユーザー").slice(0,60)
+ };
+ if(event.targetId)systemEvent.targetId=String(event.targetId);
+ if(event.targetName)systemEvent.targetName=String(event.targetName).slice(0,60);
+ if(event.oldName!==undefined)systemEvent.oldName=String(event.oldName).slice(0,40);
+ if(event.newName!==undefined)systemEvent.newName=String(event.newName).slice(0,40);
+ const messageText=String(event.text||"グループ情報が更新されました").slice(0,500);
+ await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,groupId,actorId,messageText,"[]",null,JSON.stringify({systemEvent}),ts));
+ await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET updated_at=? WHERE id=?",ts,groupId));
+ const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));
+ const message={id:messageId,text:messageText,ts,senderId:actorId,systemEvent};
+ for(const recipientId of [...new Set(recipients.map(row=>String(row.user_id))) ]){
+  await broadcast(env,recipientId,{type:"message",conversationId:groupId,group:true,message});
+  await broadcast(env,recipientId,{type:"group_membership",groupId});
+ }
+ return message;
+}
 const CORS_METHODS="GET,POST,PATCH,PUT,DELETE,OPTIONS";
 const CORS_HEADERS="authorization,content-type,apikey,x-client-info,x-supabase-api-version,accept-profile,content-profile,prefer,range";
 function normalizeOrigin(value){
@@ -624,7 +645,7 @@ async function route(request,env,u){
  }
  if(p==="/conversations"&&m==="GET"){
   const direct=await all(stmt(env.DB_DM,"SELECT c.*, (SELECT dm.body FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_body, (SELECT dm.media_json FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.deleted_at IS NULL ORDER BY dm.created_at DESC,dm.id DESC LIMIT 1) AS last_message_media_json, (SELECT COUNT(*) FROM direct_messages dm WHERE dm.conversation_id=c.id AND dm.sender_id<>? AND dm.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM direct_read_receipts rr WHERE rr.message_id=dm.id AND rr.user_id=p.user_id)) AS unread_count FROM direct_conversations c JOIN direct_participants p ON p.conversation_id=c.id WHERE p.user_id=? ORDER BY c.updated_at DESC,c.id DESC",u.id,u.id));
-  const groups=await all(stmt(env.DB_GROUP,"SELECT g.*,(SELECT gm.body FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_body,(SELECT gm.media_json FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_media_json,(SELECT COUNT(*) FROM group_messages gm WHERE gm.group_id=g.id AND gm.sender_id<>? AND gm.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM group_read_receipts rr WHERE rr.message_id=gm.id AND rr.user_id=m.user_id)) AS unread_count,COALESCE((SELECT muted FROM group_member_settings ms WHERE ms.group_id=g.id AND ms.user_id=m.user_id),0) AS muted FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC",u.id,u.id));
+  const groups=await all(stmt(env.DB_GROUP,"SELECT g.*,(SELECT gm.body FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_body,(SELECT gm.media_json FROM group_messages gm WHERE gm.group_id=g.id AND gm.deleted_at IS NULL ORDER BY gm.created_at DESC,gm.id DESC LIMIT 1) AS last_message_media_json,(SELECT COUNT(*) FROM group_messages gm WHERE gm.group_id=g.id AND gm.sender_id<>? AND gm.deleted_at IS NULL AND json_extract(gm.payload,'$.systemEvent') IS NULL AND NOT EXISTS(SELECT 1 FROM group_read_receipts rr WHERE rr.message_id=gm.id AND rr.user_id=m.user_id)) AS unread_count,COALESCE((SELECT muted FROM group_member_settings ms WHERE ms.group_id=g.id AND ms.user_id=m.user_id),0) AS muted FROM group_conversations g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC",u.id,u.id));
   let peers=[];
   if(direct.length){
    const marks=direct.map(()=>"?").join(",");
@@ -649,16 +670,30 @@ async function route(request,env,u){
  if(x&&m==="GET"){
   const group=await first(stmt(env.DB_GROUP,"SELECT g.*,m.role AS viewer_role,COALESCE(ms.muted,0) AS muted FROM group_conversations g JOIN group_members m ON m.group_id=g.id LEFT JOIN group_member_settings ms ON ms.group_id=g.id AND ms.user_id=m.user_id WHERE g.id=? AND m.user_id=? AND m.left_at IS NULL",x[1],u.id));
   if(!group)return bad("グループに参加していません",403);
-  const members=await all(stmt(env.DB_GROUP,"SELECT user_id,role,joined_at FROM group_members WHERE group_id=? AND left_at IS NULL ORDER BY CASE WHEN role='owner' THEN 0 ELSE 1 END,joined_at ASC",x[1]));
+  const members=await all(stmt(env.DB_GROUP,"SELECT user_id,joined_at FROM group_members WHERE group_id=? AND left_at IS NULL ORDER BY joined_at ASC,user_id ASC",x[1]));
   const profiles=await getSupabaseProfiles(env,u._accessToken,members.map(row=>row.user_id));
   let settings={};try{settings=JSON.parse(group.settings_json||"{}")}catch{}
-  return json({id:group.id,name:group.title,description:String(settings.description||""),avatar:group.avatar_url||"",muted:Number(group.muted)===1,group:true,createdBy:group.created_by,role:group.viewer_role,participants:members.map(row=>row.user_id),members:members.map(row=>{const profile=profiles.get(String(row.user_id)),person=profile?profileFromRow(profile):null;return{id:row.user_id,name:person?.name||"ユーザー",handle:person?.handle||"",avatar:person?.avatar||"",role:row.role,joinedAt:row.joined_at||null};})});
+  return json({id:group.id,name:group.title,description:String(settings.description||""),avatar:group.avatar_url||"",muted:Number(group.muted)===1,group:true,createdBy:group.created_by,role:"member",participants:members.map(row=>row.user_id),members:members.map(row=>{const profile=profiles.get(String(row.user_id)),person=profile?profileFromRow(profile):null;return{id:row.user_id,name:person?.name||"ユーザー",handle:person?.handle||"",avatar:person?.avatar||"",role:"member",joinedAt:row.joined_at||null};})});
  }
- if(p==="/conversations/group"&&m==="POST"){const b=await body(request),handles=Array.isArray(b.handles)?b.handles:[],memberIds=[];for(const handle of handles){const resolved=await resolveUserId(env,handle,u._accessToken);if(resolved&&resolved!==u.id&&!memberIds.includes(resolved))memberIds.push(resolved);}if(!memberIds.length)return bad("グループに追加するメンバーを選んでください");const gid=id(),ts=now(),title=String(b.name||"グループ").trim().slice(0,40)||"グループ";await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?)",gid,title,u.id,ts,ts));await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"owner",ts));for(const member of memberIds)await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));return json({id:gid,name:title,group:true,participants:[u.id,...memberIds]},201);}
+ if(p==="/conversations/group"&&m==="POST"){
+  const b=await body(request),handles=Array.isArray(b.handles)?b.handles:[],memberIds=[];
+  for(const handle of handles){const resolved=await resolveUserId(env,handle,u._accessToken);if(resolved&&resolved!==u.id&&!memberIds.includes(resolved))memberIds.push(resolved);}
+  if(!memberIds.length)return bad("グループに追加するメンバーを選んでください");
+  const avatar=String(b.avatarUrl||"").trim().slice(0,1000);
+  if(avatar){try{if(new URL(avatar).protocol!=="https:")return bad("グループ画像はHTTPS URLを指定してください");}catch{return bad("グループ画像URLが正しくありません");}}
+  const gid=id(),ts=now(),title=String(b.name||"グループ").trim().slice(0,40)||"グループ";
+  await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?)",gid,title,u.id,avatar,ts,ts));
+  await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"member",ts));
+  for(const member of memberIds)await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));
+  await appendGroupSystemEvent(env,gid,u.id,{type:"group_created",actorName:u.name,text:u.name+"さんがグループを作成しました"});
+  const profiles=await getSupabaseProfiles(env,u._accessToken,memberIds);
+  for(const member of memberIds){const row=profiles.get(String(member)),person=row?profileFromRow(row):null,name=person?.name||"ユーザー";await appendGroupSystemEvent(env,gid,member,{type:"member_joined",actorName:name,targetId:member,targetName:name,text:name+"さんがグループに参加しました"});}
+  return json({id:gid,name:title,avatar,group:true,participants:[u.id,...memberIds]},201);
+ }
  x=p.match(/^\/groups\/([^/]+)\/members$/);
  if(x&&m==="POST"){
   const groupId=x[1];
-  const actor=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
+  const actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
   const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],memberIds=[];
   for(const handle of handles){
@@ -672,33 +707,25 @@ async function route(request,env,u){
   for(const target of memberIds){
    const active=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,target));
    if(active)continue;
-   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?,?,?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role=CASE WHEN group_members.role='owner' THEN 'owner' ELSE 'member' END,joined_at=excluded.joined_at,left_at=NULL",groupId,target,"member",now()));
+   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?,?,?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role='member',joined_at=excluded.joined_at,left_at=NULL",groupId,target,"member",now()));
    added.push(target);
   }
-  const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));
-  for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId});
-  for(const target of added)if(!recipients.some(row=>String(row.user_id)===String(target)))await broadcast(env,target,{type:"group_membership",groupId});
+  const profiles=await getSupabaseProfiles(env,u._accessToken,added);
+  for(const target of added){const row=profiles.get(String(target)),person=row?profileFromRow(row):null,name=person?.name||"ユーザー";await appendGroupSystemEvent(env,groupId,target,{type:"member_joined",actorName:name,targetId:target,targetName:name,text:name+"さんがグループに参加しました"});}
+  if(!added.length){const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId});}
   return json({ok:true,added,alreadyMember:memberIds.filter(target=>!added.includes(target))},201);
  }
  x=p.match(/^\/groups\/([^/]+)\/members\/([^/]+)$/);
  if(x&&m==="DELETE"){
   const groupId=x[1],targetId=decodeURIComponent(x[2]);
   if(targetId===u.id)return bad("自分が退出する場合はグループから退出を選んでください",400);
-  const actor=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
+  const actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
-  const target=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,targetId));
+  const target=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,targetId));
   if(!target)return bad("このユーザーはグループに参加していません",404);
-  const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));
+  const targetProfiles=await getSupabaseProfiles(env,u._accessToken,[targetId]),targetRow=targetProfiles.get(String(targetId)),targetProfile=targetRow?profileFromRow(targetRow):null,targetName=targetProfile?.name||"ユーザー";
   await run(stmt(env.DB_GROUP,"UPDATE group_members SET left_at=? WHERE group_id=? AND user_id=? AND left_at IS NULL",now(),groupId,targetId));
-  if(target.role==="owner"){
-   const nextOwner=await first(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL ORDER BY joined_at ASC,user_id ASC LIMIT 1",groupId));
-   if(nextOwner){
-    await run(stmt(env.DB_GROUP,"UPDATE group_members SET role='member' WHERE group_id=? AND role='owner' AND left_at IS NULL",groupId));
-    await run(stmt(env.DB_GROUP,"UPDATE group_members SET role='owner' WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,nextOwner.user_id));
-    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET created_by=?,updated_at=? WHERE id=?",nextOwner.user_id,now(),groupId));
-   }
-  }
-  for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId});
+  await appendGroupSystemEvent(env,groupId,u.id,{type:"member_removed",actorName:u.name,targetId,targetName,text:u.name+"さんが"+targetName+"さんをグループから削除しました"});
   return json({ok:true,removed:targetId});
  }
  x=p.match(/^\/groups\/([^/]+)\/settings$/);
@@ -781,17 +808,16 @@ async function route(request,env,u){
   const b=await body(request),action=String(b.action||"");
   if(!["accept","decline"].includes(action))return bad("招待への操作が正しくありません");
   if(action==="accept"){
-   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?, 'member',?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role=CASE WHEN group_members.role='owner' THEN 'owner' ELSE 'member' END,joined_at=excluded.joined_at,left_at=NULL",invite.group_id,u.id,now()));
+   await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at,left_at) VALUES(?,?, 'member',?,NULL) ON CONFLICT(group_id,user_id) DO UPDATE SET role='member',joined_at=excluded.joined_at,left_at=NULL",invite.group_id,u.id,now()));
+   await appendGroupSystemEvent(env,invite.group_id,u.id,{type:"member_joined",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがグループに参加しました"});
   }
   await run(stmt(env.DB_GROUP,"UPDATE group_invites SET status=?,responded_at=? WHERE id=? AND invitee_id=? AND status='pending'",action==="accept"?"accepted":"declined",now(),x[1],u.id));
-  const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",invite.group_id));
-  for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:invite.group_id});
-  await broadcast(env,u.id,{type:"group_membership",groupId:invite.group_id});
+  if(action!=="accept"){const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",invite.group_id));for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:invite.group_id});}
   return json({ok:true,accepted:action==="accept",groupId:invite.group_id});
  }
  x=p.match(/^\/groups\/([^/]+)$/);
  if(x&&m==="PATCH"){
-  const b=await body(request),member=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
+  const b=await body(request),member=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
   if(!member)return bad("グループに参加していません",403);
   const current=await first(stmt(env.DB_GROUP,"SELECT title,avatar_url,settings_json FROM group_conversations WHERE id=?",x[1]));
   if(!current)return bad("グループが見つかりません",404);
@@ -805,25 +831,18 @@ async function route(request,env,u){
   }
   let settings={};try{settings=JSON.parse(current.settings_json||"{}")}catch{}
   if(b.description!==undefined)settings.description=String(b.description||"").trim().slice(0,160);
+  const oldTitle=String(current.title||""),oldAvatar=String(current.avatar_url||"");
   await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET title=?,avatar_url=?,settings_json=?,updated_at=? WHERE id=?",title,avatar,JSON.stringify(settings),now(),x[1]));
-  const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",x[1]));
-  for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:x[1]});
-  return json({ok:true,name:title,avatar,description:String(settings.description||"")});
+  if(title!==oldTitle)await appendGroupSystemEvent(env,x[1],u.id,{type:"group_renamed",actorName:u.name,oldName:oldTitle,newName:title,text:u.name+"さんがグループ名を「"+oldTitle+"」から「"+title+"」に変更しました"});
+  if(avatar!==oldAvatar)await appendGroupSystemEvent(env,x[1],u.id,{type:"group_avatar_changed",actorName:u.name,text:u.name+"さんがグループ画像を変更しました"});
+  if(title===oldTitle&&avatar===oldAvatar){const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",x[1]));for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId:x[1]});}
+  return json({ok:true,id:x[1],name:title,avatar,description:String(settings.description||"")});
  }
  if(x&&m==="DELETE"){
-  const groupId=x[1],member=await first(stmt(env.DB_GROUP,"SELECT role FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
+  const groupId=x[1],member=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!member)return bad("グループに参加していません",403);
-  const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));
   await run(stmt(env.DB_GROUP,"UPDATE group_members SET left_at=? WHERE group_id=? AND user_id=? AND left_at IS NULL",now(),groupId,u.id));
-  if(member.role==="owner"){
-   const nextOwner=await first(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL ORDER BY joined_at ASC,user_id ASC LIMIT 1",groupId));
-   if(nextOwner){
-    await run(stmt(env.DB_GROUP,"UPDATE group_members SET role='member' WHERE group_id=? AND role='owner' AND left_at IS NULL",groupId));
-    await run(stmt(env.DB_GROUP,"UPDATE group_members SET role='owner' WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,nextOwner.user_id));
-    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET created_by=?,updated_at=? WHERE id=?",nextOwner.user_id,now(),groupId));
-   }
-  }
-  for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId});
+  await appendGroupSystemEvent(env,groupId,u.id,{type:"member_left",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがグループから退出しました"});
   return json({ok:true});
  }
  if(p==="/conversations"&&m==="POST"){
@@ -921,7 +940,15 @@ async function route(request,env,u){
   await syncKuroLabNotificationReads(env,u.id,updatedNotifications.map(row=>row.id));
   return json({ok:true,updated:updatedNotifications.length});
  }
- if(p==="/groups"&&m==="POST"){const b=await body(request),gid=id(),ts=now();await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?)",gid,String(b.name||"グループ").slice(0,40),u.id,ts,ts));await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"owner",ts));for(const member of (b.userIds||[]).map(String).filter(v=>v!==u.id).slice(0,99))await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));return json({id:gid,name:b.name,group:true},201);}
+ if(p==="/groups"&&m==="POST"){
+  const b=await body(request),gid=id(),ts=now(),title=String(b.name||"グループ").trim().slice(0,40)||"グループ",avatar=String(b.avatarUrl||"").trim().slice(0,1000);
+  if(avatar){try{if(new URL(avatar).protocol!=="https:")return bad("グループ画像はHTTPS URLを指定してください");}catch{return bad("グループ画像URLが正しくありません");}}
+  await run(stmt(env.DB_GROUP,"INSERT INTO group_conversations(id,title,created_by,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?)",gid,title,u.id,avatar,ts,ts));
+  await run(stmt(env.DB_GROUP,"INSERT INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,u.id,"member",ts));
+  for(const member of (b.userIds||[]).map(String).filter(v=>v!==u.id).slice(0,99))await run(stmt(env.DB_GROUP,"INSERT OR IGNORE INTO group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)",gid,member,"member",ts));
+  await appendGroupSystemEvent(env,gid,u.id,{type:"group_created",actorName:u.name,text:u.name+"さんがグループを作成しました"});
+  return json({id:gid,name:title,avatar,group:true},201);
+ }
  if(p==="/communities"&&m==="GET"){
   await ensureOfficialCommunity(env,u._accessToken,u.id);
   const rows=await all(stmt(env.DB_COMMUNITY,"SELECT c.*,r.name AS role,(SELECT COUNT(*) FROM community_members cm2 WHERE cm2.community_id=c.id) AS member_count FROM communities c JOIN community_members m ON m.community_id=c.id LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.user_id=? ORDER BY c.created_at DESC",u.id));
