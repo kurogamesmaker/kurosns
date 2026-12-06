@@ -375,7 +375,7 @@ test("GET /posts returns typed video media to the timeline",async t=>{
  assert.deepEqual(data.items[0].media,[{url:videoUrl,type:"video"}]);
 });
 
-test("GET /posts/:id returns typed media for post detail and quoted previews",async t=>{
+test("GET /posts/:id returns typed media for post detail",async t=>{
  mockSupabaseProfiles(t);
  const videoUrl="https://res.cloudinary.com/example/video/upload/v1/posts/detail.mp4";
  const post={id:"video-post-detail",author_id:PEER_ID,parent_id:null,body:"動画詳細",media_json:JSON.stringify([{url:videoUrl,type:"video"}]),payload:"{}",created_at:789};
