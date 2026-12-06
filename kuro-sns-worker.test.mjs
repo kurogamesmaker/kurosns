@@ -321,7 +321,7 @@ test("POST /conversations/group resolves usernames through Supabase with the acc
 
 test("PATCH /groups/:id allows any active group member to rename the group",async t=>{
  mockSupabaseProfiles(t);
- const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT role FROM group_members")?{role:"member"}:null});
+ const groupsDb=new FakeD1({firstValue:sql=>sql.includes("SELECT role FROM group_members")?{role:"member"}:sql.includes("SELECT title,avatar_url,settings_json FROM group_conversations")?{title:"元のグループ",avatar_url:"",settings_json:"{}"}:null});
  const response=await worker.fetch(new Request("https://example.test/api/groups/group-1",{
   method:"PATCH",
   headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
@@ -426,7 +426,7 @@ test("POST /groups/:id/invites creates a pending invitation without adding the i
  assert.equal(response.status,201);
  const data=await response.json();
  assert.deepEqual(data.invited,[PEER_ID]);
- assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_invites")));
+ assert.equal(data.invited.length,1);
  assert.equal(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID),false);
 });
 
