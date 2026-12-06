@@ -191,7 +191,8 @@ test("community administrators can manage roles and member moderation without ga
 test("community settings and channel mutations are server-restricted to owners and admins", () => {
   const worker = fs.readFileSync(path.join(__dirname, "kuro-sns-worker.js"), "utf8");
   assert.match(worker, /if\(!member\|\|!\["owner","admin"\]\.includes\(member\.name\)\)return bad\("コミュニティ編集権限がありません",403\)/);
-  assert.match(worker, /if\(!member\|\|!\["owner","admin"\]\.includes\(member\.role\)\)return bad\("チャンネルを管理できるのは作成者または管理者だけです",403\)/);
-  assert.match(worker, /SELECT c\.community_id,r\.name AS role FROM community_channels c JOIN community_members/);
+  assert.match(worker, /if\(!member\|\|\(!\["owner","admin"\]\.includes\(member\.role\)&&!communityRoleAllows\(member,"manageChannels"\)\)\)return bad\("チャンネルを管理できる権限がありません",403\)/);
+  assert.match(worker, /SELECT c\.community_id,r\.name AS role,r\.permissions_json FROM community_channels c JOIN community_members/);
+  assert.match(worker, /function communityRoleAllows\(role,permission\)/);
   assert.match(worker, /!\["owner","admin"\]\.includes\(member\.role\)/);
 });
