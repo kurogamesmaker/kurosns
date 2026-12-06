@@ -780,10 +780,11 @@ async function route(request,env,u){
   const actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
   const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],memberIds=[];
+  if(!env.DB_GROUP||!env.DB_SOCIAL)return bad("グループメンバーサービスに接続できません。",503);
   for(const handle of handles){
    const target=await resolveUserId(env,handle,u._accessToken);
    if(!target||target===u.id||memberIds.includes(target))continue;
-   if(env.DB_SOCIAL&&(await blocked(env,u.id,target)||await blocked(env,target,u.id)))continue;
+   if(await blocked(env,u.id,target)||await blocked(env,target,u.id))continue;
    memberIds.push(target);
   }
   if(!memberIds.length)return bad("追加できるユーザーを選んでください");
@@ -795,7 +796,13 @@ async function route(request,env,u){
    added.push(target);
   }
   const profiles=await getSupabaseProfiles(env,u._accessToken,added);
-  for(const target of added){const row=profiles.get(String(target)),person=row?profileFromRow(row):null,name=person?.name||"ユーザー";await appendGroupSystemEvent(env,groupId,target,{type:"member_joined",actorName:name,targetId:target,targetName:name,text:name+"さんがグループに参加しました"});}
+  for(const target of added){
+   const row=profiles.get(String(target)),person=row?profileFromRow(row):null,name=person?.name||"ユーザー";
+   await appendGroupSystemEvent(env,groupId,u.id,{
+    type:"member_added",actorName:u.name,targetId:target,targetName:name,
+    text:u.name+"さんが"+name+"さんをグループに追加しました"
+   });
+  }
   if(!added.length){const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",groupId));for(const row of recipients)await broadcast(env,row.user_id,{type:"group_membership",groupId});}
   return json({ok:true,added,alreadyMember:memberIds.filter(target=>!added.includes(target))},201);
  }
@@ -861,13 +868,15 @@ async function route(request,env,u){
  }
  x=p.match(/^\/groups\/([^/]+)\/invites$/);
  if(x&&m==="POST"){
-  const groupId=x[1],actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
+  const groupId=x[1];
+  if(!env.DB_GROUP||!env.DB_DM||!env.DB_SOCIAL)return bad("グループ招待サービスに接続できません。",503);
+  const actor=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,u.id));
   if(!actor)return bad("グループに参加していません",403);
   const b=await body(request),handles=Array.isArray(b.handles)?b.handles.slice(0,50):[],targets=[];
   const note=String(b.message||"").trim().slice(0,300)||"一緒に話しませんか？グループに招待します。";
-  for(const handle of handles){const target=await resolveUserId(env,handle,u._accessToken);if(target&&target!==u.id&&!targets.includes(target)&&!(env.DB_SOCIAL&&(await blocked(env,u.id,target)||await blocked(env,target,u.id))))targets.push(target);}
+  for(const handle of handles){const target=await resolveUserId(env,handle,u._accessToken);if(target&&target!==u.id&&!targets.includes(target)&&!(await blocked(env,u.id,target)||await blocked(env,target,u.id)))targets.push(target);}
   if(!targets.length)return bad("招待するユーザーを選んでください");
-  const group=await first(stmt(env.DB_GROUP,"SELECT title FROM group_conversations WHERE id=?",groupId));
+  const group=await first(stmt(env.DB_GROUP,"SELECT title,avatar_url FROM group_conversations WHERE id=?",groupId));
   if(!group)return bad("グループが見つかりません",404);
   const invited=[],alreadyMember=[],alreadyInvited=[],notFollowing=[];
   for(const target of targets){
