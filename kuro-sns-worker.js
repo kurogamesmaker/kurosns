@@ -738,7 +738,7 @@ async function route(request,env,u){
    const active=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,target));
    if(active)continue;
    const inviteId=id(),ts=now();
-   const inserted=await first(stmt(env.DB_GROUP,"INSERT INTO group_invites(id,group_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,groupId,u.id,target,"pending",ts));
+   const inserted=await first(stmt(env.DB_GROUP,"INSERT INTO group_invites(id,group_id,inviter_id,invitee_id,status,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id,invitee_id) WHERE status='pending' DO NOTHING RETURNING id",inviteId,groupId,u.id,target,"pending",ts));
    if(!inserted)continue;
    invited.push(target);
    if(env.DB_SOCIAL)await notify(env,target,u.id,"dm",u.name+"さんから「"+String(group?.title||"グループ")+"」への招待が届きました",{group:true,groupId,groupInviteId:inviteId});
