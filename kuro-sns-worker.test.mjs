@@ -214,6 +214,7 @@ test("POST /uploads uses Cloudinary auto upload and returns video resource metad
  globalThis.fetch=async(input,init={})=>{
   const url=new URL(typeof input==="string"?input:input.url);
   if(url.pathname==="/auth/v1/user")return jsonResponse(authUser);
+  if(url.pathname==="/rest/v1/profiles")return jsonResponse([profileRow]);
   if(url.hostname==="api.cloudinary.com"){
    cloudinaryCalls.push({url,init});
    const file=init.body&&init.body.get("file");
