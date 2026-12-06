@@ -1489,7 +1489,7 @@ async function route(request,env,u){
  if(x&&m==="GET"){
   const member=await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_members WHERE community_id=? AND user_id=?",x[1],u.id));
   if(!member)return bad("コミュニティに参加していません",403);
-  const rows=await all(stmt(env.DB_COMMUNITY,"SELECT id,name,color,permissions_json,position,is_default FROM community_roles WHERE community_id=? ORDER BY position DESC,name ASC",x[1]));
+  const rows=await all(stmt(env.DB_COMMUNITY,"SELECT id,name,display_name,color,permissions_json,position,is_default FROM community_roles WHERE community_id=? ORDER BY position DESC,name ASC",x[1]));
   return json(rows.map(role=>{let permissions={};try{permissions=JSON.parse(role.permissions_json||"{}")}catch{}return{id:role.id,name:role.name,displayName:role.display_name||null,color:role.color||"#777777",permissions:permissions&&typeof permissions==="object"&&!Array.isArray(permissions)?permissions:{},position:Number(role.position||0),isDefault:Number(role.is_default)===1,isBuiltIn:["owner","admin","moderator","member"].includes(String(role.name))}}));
  }
  if(x&&m==="POST"){
