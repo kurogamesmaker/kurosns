@@ -2396,7 +2396,10 @@ function handleRealtimeEvent(raw){
     syncActiveData({force:true,reason:'realtime-notification'}).catch(error=>console.warn('Notification-triggered refresh failed:',error));
   }else if(event.type==='message')appendRealtimeChatMessage(event);
   else if(event.type==='group_membership')refreshGroupConversation(event);
-  else if(event.type==='community_message')appendRealtimeCommunityMessage(event);
+  else if(event.type==='group_removed'){
+    if(conv&&String(conv.id)===String(event.groupId)){clearSelectedConversation();$('#view-chat').classList.remove('convopen');toast('グループから削除されました')}
+    loadConvs({preserveScroll:true});
+  }else if(event.type==='community_message')appendRealtimeCommunityMessage(event);
 }
 let es=null,eventsRetryTimer=null,eventsHeartbeatTimer=null,eventsLastPongAt=0,eventsRetryDelay=1000,eventsManuallyStopped=false;
 function scheduleEventsReconnect(){
@@ -4281,7 +4284,7 @@ async function selectConv(c){
   $('#chatsearchtoggle').setAttribute('aria-expanded','false');
   $('#chname').textContent=c.name;
   $('#chav').replaceChildren(av(c.name,44,c.avatar));
-  $('#chatgroupinfo').hidden=!c.group||!REMOTE;
+  $('#chatgroupinfo').hidden=!c.group;
   setChatSelectionControls(true);
   $('#view-chat').classList.add('convopen');
   syncChatHeader();
