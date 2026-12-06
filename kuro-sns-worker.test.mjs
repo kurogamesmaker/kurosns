@@ -1611,7 +1611,7 @@ test("POST /communities/:id/member-invites sends the shared DM card without auto
  const response=await worker.fetch(new Request("https://example.test/api/communities/community-1/member-invites",{
   method:"POST",headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
   body:JSON.stringify({handles:["peer_user"],message:"一緒に参加しませんか？"})
- }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_DM:dmDb});
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_DM:dmDb,DB_SOCIAL:new FakeD1({firstValue:sql=>sql.includes("SELECT 1 FROM follows")?{ok:1}:null})});
  assert.equal(response.status,201);
  assert.deepEqual((await response.json()).invited,[PEER_ID]);
  assert.equal(communityDb.calls.some(call=>call.sql.includes("INSERT INTO community_members")&&call.args[1]===PEER_ID),false);
@@ -1640,7 +1640,7 @@ test("POST /community-invites/:id accepts and persists the community join event 
  const response=await worker.fetch(new Request("https://example.test/api/community-invites/community-invite-1",{
   method:"POST",headers:{authorization:"Bearer verified-access-token","content-type":"application/json"},
   body:JSON.stringify({action:"accept"})
- }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_DM:dmDb});
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_DM:dmDb,DB_SOCIAL:new FakeD1({firstValue:sql=>sql.includes("SELECT 1 FROM follows")?{ok:1}:null})});
  assert.equal(response.status,200);
  const result=await response.json();
  assert.equal(result.accepted,true);
