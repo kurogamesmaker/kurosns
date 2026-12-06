@@ -1133,9 +1133,11 @@ async function route(request,env,u){
   const adminId=await ensureOfficialCommunity(env,u._accessToken,u.id);
   if(await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_bans WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id)))return bad("このコミュニティには参加できません",403);
   await run(stmt(env.DB_COMMUNITY,"DELETE FROM community_opt_outs WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id));
+  const alreadyMember=await first(stmt(env.DB_COMMUNITY,"SELECT 1 FROM community_members WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ID,u.id));
   const roleId=String(u.id)===adminId?OFFICIAL_COMMUNITY_ADMIN_ROLE_ID:OFFICIAL_COMMUNITY_MEMBER_ROLE_ID;
   await run(stmt(env.DB_COMMUNITY,"INSERT OR IGNORE INTO community_members(community_id,user_id,role_id,joined_at) VALUES(?,?,?,?)",OFFICIAL_COMMUNITY_ID,u.id,roleId,now()));
   if(String(u.id)===adminId)await run(stmt(env.DB_COMMUNITY,"UPDATE community_members SET role_id=? WHERE community_id=? AND user_id=?",OFFICIAL_COMMUNITY_ADMIN_ROLE_ID,OFFICIAL_COMMUNITY_ID,u.id));
+  if(!alreadyMember)await appendCommunitySystemEvent(env,OFFICIAL_COMMUNITY_ID,u.id,{type:"member_joined",actorName:u.name,targetId:u.id,targetName:u.name,text:u.name+"さんがコミュニティに参加しました"});
   return json({id:OFFICIAL_COMMUNITY_ID,name:"KURO SNS 公式コミュニティ",desc:"KURO SNSの公式コミュニティです。お知らせや交流に利用できます。",role:String(u.id)===adminId?"admin":"member",official:true},201);
  }
  if(p==="/communities/join"&&m==="POST"){
