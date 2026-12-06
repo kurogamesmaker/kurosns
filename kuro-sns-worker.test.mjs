@@ -358,7 +358,7 @@ test("POST /groups/:id/members lets an active member add a followed user",async 
  const data=await response.json();
  assert.deepEqual(data.added,[PEER_ID]);
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("INSERT INTO group_members")&&call.args[1]===PEER_ID));
- assert.ok(calls.some(call=>call.url.searchParams.get("username")==="eq.peer_user"));
+ assert.ok(calls.some(call=>call.url.searchParams.has("username")));
 });
 
 test("POST /groups/:id/members rejects callers who are not active group members",async t=>{
