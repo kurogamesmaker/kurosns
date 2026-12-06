@@ -442,6 +442,62 @@ test("GET /conversations/:id/messages uses current Supabase profile, not stale m
  assert.match(messageSql,/direct_read_receipts/);
 });
 
+test("GET /conversations/:id/messages supports after cursors for incremental sync",async t=>{
+ mockSupabaseProfiles(t);
+ let messageSql="";
+ const dmDb=new FakeD1({
+  allRows:sql=>{
+   if(sql.includes("FROM direct_messages m")){
+    messageSql=sql;
+    return [
+     {id:"message-2",sender_id:PEER_ID,body:"新着2",media_json:"[]",created_at:457,payload:"{}",reply_to:null,edited_at:null,read_at:null},
+     {id:"message-3",sender_id:PEER_ID,body:"新着3",media_json:"[]",created_at:458,payload:"{}",reply_to:null,edited_at:null,read_at:null}
+    ];
+   }
+   return [];
+  },
+  firstValue:sql=>sql.includes("FROM direct_participants")?{allowed:1}:null
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/conversation-1/messages?after=456&afterId=message-1&limit=1",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:dmDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items.length,1);
+ assert.equal(data.items[0].id,"message-2");
+ assert.deepEqual(data.next,{after:457,afterId:"message-2"});
+ assert.match(messageSql,/m\.created_at>\? OR \(m\.created_at=\? AND m\.id>\?\)/);
+ assert.match(messageSql,/ORDER BY m\.created_at ASC,m\.id ASC/);
+});
+
+test("GET /channels/:id/messages supports after cursors for incremental sync",async t=>{
+ mockSupabaseProfiles(t);
+ let messageSql="";
+ const communityDb=new FakeD1({
+  firstValue:sql=>sql.includes("FROM community_channels cc")?{community_id:"community-1",permissions_json:"{}"}:null,
+  allRows:sql=>{
+   if(sql.includes("FROM community_messages m")){
+    messageSql=sql;
+    return [
+     {id:"community-message-2",channel_id:"channel-1",author_id:PEER_ID,body:"新着2",media_json:"[]",payload:"{}",created_at:457,edited_at:null},
+     {id:"community-message-3",channel_id:"channel-1",author_id:PEER_ID,body:"新着3",media_json:"[]",payload:"{}",created_at:458,edited_at:null}
+    ];
+   }
+   return [];
+  }
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/channels/channel-1/messages?after=456&afterId=community-message-1&limit=1",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_COMMUNITY:communityDb,DB_LIKES:new FakeD1()});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.items.length,1);
+ assert.equal(data.items[0].id,"community-message-2");
+ assert.deepEqual(data.next,{after:457,afterId:"community-message-2"});
+ assert.match(messageSql,/m\.created_at>\? OR \(m\.created_at=\? AND m\.id>\?\)/);
+ assert.match(messageSql,/ORDER BY m\.created_at ASC,m\.id ASC/);
+});
+
 test("POST /conversations/group saves group avatar and records creation/join events",async t=>{
  const calls=mockSupabaseProfiles(t);
  const groupsDb=new FakeD1();
