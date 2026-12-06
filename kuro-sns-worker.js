@@ -1891,7 +1891,7 @@ export default {async fetch(request,env){
   }
   return cors(await route(request,env,user),request,env);
  }catch(e){
-  console.error("[kuro-sns-worker] request failed",{path:url.pathname,method:request.method,error:String(e?.message||e)});
+  console.error("[kuro-sns-worker] request failed",{path:url.pathname,method:request.method,error:String(e?.message||e),stack:String(e?.stack||"").slice(0,1800)});
   try{return cors(json({error:e.message||"Internal Server Error"},e.status||500),request,env);}
   catch(corsError){console.error("[kuro-sns-worker] error response failed",String(corsError?.message||corsError));return json({error:"Internal Server Error"},500);}
  }
