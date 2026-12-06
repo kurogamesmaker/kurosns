@@ -1519,24 +1519,29 @@ async function route(request,env,u){
   // Built-in role keys must stay stable because authorization checks depend on them.
   // Owners can rename their visible labels without changing those internal keys.
   const nextName=builtIn?current.name:String(b.name!==undefined?b.name:current.name).trim().slice(0,24);
-  const rawDisplayName=b.displayName!==undefined?b.displayName:(builtIn?(current.display_name||null):nextName);
+  const displayNameWasSent=Object.prototype.hasOwnProperty.call(b,"displayName");
+  const rawDisplayName=displayNameWasSent?b.displayName:(builtIn?(current.display_name||null):nextName);
   const displayName=rawDisplayName==null||String(rawDisplayName).trim()===""?null:String(rawDisplayName).trim().slice(0,24);
   if(!nextName)return bad("ロール名を入力してください",400);
   if(!builtIn&&["owner","admin","moderator","member"].includes(nextName.toLowerCase()))return bad("この名前は標準ロールに使用されています",409);
-  if(!displayName)return bad("ロール名を入力してください",400);
+  if(displayNameWasSent&&!displayName)return bad("ロール名を入力してください",400);
+  if(!builtIn&&!displayName)return bad("ロール名を入力してください",400);
   const color=current.name==="owner"?String(current.color||"#64748b"):String(b.color!==undefined?b.color:current.color||"#64748b");
   if(!/^#[0-9a-f]{6}$/i.test(color))return bad("ロールカラーが正しくありません",400);
   if(!builtIn){
    const duplicate=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND lower(name)=lower(?) AND id<>?",x[1],nextName,x[2]));
    if(duplicate)return bad("同じ名前のロールがあります",409);
   }
-  const duplicateLabel=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND lower(COALESCE(NULLIF(display_name,''),name))=lower(?) AND id<>?",x[1],displayName,x[2]));
-  if(duplicateLabel)return bad("同じ名前のロールがあります",409);
+  if(displayName){
+   const duplicateLabel=await first(stmt(env.DB_COMMUNITY,"SELECT id FROM community_roles WHERE community_id=? AND lower(COALESCE(NULLIF(display_name,''),name))=lower(?) AND id<>?",x[1],displayName,x[2]));
+   if(duplicateLabel)return bad("同じ名前のロールがあります",409);
+  }
   const previousPermissions=parseCommunitySettings(current.permissions_json);
   const permissions=current.name==="owner"?previousPermissions:normalizeCommunityRolePermissions(b.permissions===undefined?previousPermissions:b.permissions);
   await run(stmt(env.DB_COMMUNITY,"UPDATE community_roles SET name=?,display_name=?,color=?,permissions_json=? WHERE community_id=? AND id=?",nextName,displayName,color,JSON.stringify(permissions),x[1],x[2]));
-  await appendCommunitySystemEvent(env,x[1],u.id,{type:"role_updated",actorName:u.name,text:u.name+"さんがロール「"+displayName+"」を更新しました"});
-  return json({id:current.id,name:nextName,displayName,color,permissions,position:Number(current.position||0),isDefault:Number(current.is_default)===1,isBuiltIn:builtIn});
+  const eventRoleLabel=displayName||current.display_name||nextName;
+  await appendCommunitySystemEvent(env,x[1],u.id,{type:"role_updated",actorName:u.name,text:u.name+"さんがロール「"+eventRoleLabel+"」を更新しました"});
+  return json({id:current.id,name:nextName,displayName:displayName||null,color,permissions,position:Number(current.position||0),isDefault:Number(current.is_default)===1,isBuiltIn:builtIn});
  }
  if(x&&m==="DELETE"){
   const actor=await first(stmt(env.DB_COMMUNITY,"SELECT r.name FROM community_members m LEFT JOIN community_roles r ON r.id=m.role_id WHERE m.community_id=? AND m.user_id=?",x[1],u.id));
