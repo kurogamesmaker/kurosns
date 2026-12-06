@@ -1480,6 +1480,92 @@ test("KURO SNS read-sync route rejects invalid signatures before changing D1",as
 });
 
 
+test("marking one notification as read also synchronizes that exact ID to KURO LAB",async t=>{
+ const originalFetch=globalThis.fetch;
+ mockSupabase(t);
+ const supabaseFetch=globalThis.fetch;
+ let bridgeRequest=null;
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.hostname==="kurolab.cc.cd"&&url.pathname==="/api/kuro-sns-notifications"){
+   bridgeRequest={url,headers:new Headers(init.headers||{}),body:JSON.parse(init.body||"{}")};
+   return jsonResponse({ok:true});
+  }
+  return supabaseFetch(input,init);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const notificationId="33333333-3333-4333-8333-333333333333";
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("SELECT id FROM notifications")?{id:notificationId}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/notifications/"+notificationId+"/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{ok:true,updated:1});
+ assert.ok(bridgeRequest);
+ assert.equal(bridgeRequest.body.action,"read");
+ assert.equal(bridgeRequest.body.user_id,USER_ID);
+ assert.deepEqual(bridgeRequest.body.ids,[notificationId]);
+ const timestamp=bridgeRequest.headers.get("x-kuro-sns-timestamp");
+ const signature=bridgeRequest.headers.get("x-kuro-sns-signature");
+ assert.match(timestamp,/^\\d{10,16}$/);
+ assert.equal(signature,await testHmacHex(BRIDGE_TEST_SECRET,timestamp+"."+JSON.stringify(bridgeRequest.body)));
+ const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.deepEqual(update.args.slice(1),[notificationId,USER_ID]);
+});
+
+test("marking all notifications as read synchronizes their IDs to KURO LAB",async t=>{
+ const originalFetch=globalThis.fetch;
+ mockSupabase(t);
+ const supabaseFetch=globalThis.fetch;
+ let bridgeRequest=null;
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.hostname==="kurolab.cc.cd"&&url.pathname==="/api/kuro-sns-notifications"){
+   bridgeRequest={headers:new Headers(init.headers||{}),body:JSON.parse(init.body||"{}")};
+   return jsonResponse({ok:true});
+  }
+  return supabaseFetch(input,init);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const notificationIds=[
+  "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444"
+ ];
+ const socialDb=new FakeD1({allRows:sql=>sql.includes("SELECT id FROM notifications")?notificationIds.map(id=>({id})):[]});
+ const response=await worker.fetch(new Request("https://example.test/api/notifications/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{ok:true,updated:2});
+ assert.ok(bridgeRequest);
+ assert.equal(bridgeRequest.body.action,"read");
+ assert.equal(bridgeRequest.body.user_id,USER_ID);
+ assert.deepEqual(bridgeRequest.body.ids,notificationIds);
+ const update=socialDb.calls.find(call=>call.sql.startsWith("UPDATE notifications SET read_at"));
+ assert.ok(update);
+ assert.deepEqual(update.args.slice(1),[USER_ID]);
+});
+
+test("a notification is kept unread locally when KURO LAB read synchronization fails",async t=>{
+ const originalFetch=globalThis.fetch;
+ mockSupabase(t);
+ const supabaseFetch=globalThis.fetch;
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  if(url.hostname==="kurolab.cc.cd"&&url.pathname==="/api/kuro-sns-notifications")return jsonResponse({error:"bridge unavailable"},503);
+  return supabaseFetch(input,init);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const notificationId="33333333-3333-4333-8333-333333333333";
+ const socialDb=new FakeD1({firstValue:sql=>sql.includes("SELECT id FROM notifications")?{id:notificationId}:null});
+ const response=await worker.fetch(new Request("https://example.test/api/notifications/"+notificationId+"/read",{
+  method:"POST",headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,503);
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")),false);
+});
+
 test("GET /stories returns active story items with Supabase author details and reaction state",async t=>{
  mockSupabaseProfiles(t);
  const ts=Date.now();
