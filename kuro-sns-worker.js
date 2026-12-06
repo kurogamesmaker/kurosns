@@ -1537,7 +1537,7 @@ async function route(request,env,u){
    if(duplicateLabel)return bad("同じ名前のロールがあります",409);
   }
   const previousPermissions=parseCommunitySettings(current.permissions_json);
-  const permissions=current.name==="owner"?previousPermissions:normalizeCommunityRolePermissions(b.permissions===undefined?previousPermissions:b.permissions);
+  const permissions=current.name==="owner"||b.permissions===undefined?previousPermissions:normalizeCommunityRolePermissions(b.permissions);
   await run(stmt(env.DB_COMMUNITY,"UPDATE community_roles SET name=?,display_name=?,color=?,permissions_json=? WHERE community_id=? AND id=?",nextName,displayName,color,JSON.stringify(permissions),x[1],x[2]));
   const eventRoleLabel=displayName||current.display_name||nextName;
   await appendCommunitySystemEvent(env,x[1],u.id,{type:"role_updated",actorName:u.name,text:u.name+"さんがロール「"+eventRoleLabel+"」を更新しました"});
