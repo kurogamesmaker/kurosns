@@ -1276,16 +1276,15 @@ test("sending a direct message creates a DM notification for the other participa
  assert.equal(payload.group,undefined);
 });
 
-test("a user can mark only their own notification as read",async t=>{
+test("a user cannot mark another user's notification as read",async t=>{
  mockSupabase(t);
- const socialDb=new FakeD1();
- const response=await worker.fetch(new Request("https://example.test/api/notifications/notif-1/read",{
+ const notificationId="33333333-3333-4333-8333-333333333333";
+ const socialDb=new FakeD1({firstValue:()=>null});
+ const response=await worker.fetch(new Request("https://example.test/api/notifications/"+notificationId+"/read",{
   method:"POST",headers:{authorization:"Bearer verified-access-token"}
- }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb});
- assert.equal(response.status,200);
- const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
- assert.ok(update);
- assert.deepEqual(update.args.slice(1),["notif-1",USER_ID]);
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb,KURO_SNS_NOTIFICATION_SECRET:BRIDGE_TEST_SECRET});
+ assert.equal(response.status,404);
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("UPDATE notifications SET read_at")),false);
 });
 
 test("opening a conversation marks only that conversation's DM notifications as read",async t=>{
@@ -1507,7 +1506,7 @@ test("marking one notification as read also synchronizes that exact ID to KURO L
  assert.deepEqual(bridgeRequest.body.ids,[notificationId]);
  const timestamp=bridgeRequest.headers.get("x-kuro-sns-timestamp");
  const signature=bridgeRequest.headers.get("x-kuro-sns-signature");
- assert.match(timestamp,/^\\d{10,16}$/);
+ assert.match(timestamp,/^\d{10,16}$/);
  assert.equal(signature,await testHmacHex(BRIDGE_TEST_SECRET,timestamp+"."+JSON.stringify(bridgeRequest.body)));
  const update=socialDb.calls.find(call=>call.sql.includes("UPDATE notifications SET read_at"));
  assert.ok(update);
