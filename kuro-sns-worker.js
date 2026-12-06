@@ -1609,7 +1609,7 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   const [members,readRows,reactionRows]=await Promise.all([
    all(stmt(env.DB_COMMUNITY,"SELECT user_id FROM community_members WHERE community_id=?",member.community_id)),
    messageIds.length?all(stmt(env.DB_COMMUNITY,"SELECT message_id,user_id,read_at FROM community_message_reads WHERE message_id IN ("+marks+")",...messageIds)):[],
-   messageIds.length?all(stmt(env.DB_LIKES,"SELECT message_id,user_id,reaction FROM community_message_reactions WHERE message_id IN ("+marks+")",...messageIds)):[]
+   messageIds.length&&env.DB_LIKES?all(stmt(env.DB_LIKES,"SELECT message_id,user_id,reaction FROM community_message_reactions WHERE message_id IN ("+marks+")",...messageIds)):[]
   ]);
   const readerIds=readRows.map(row=>String(row.user_id)),profiles=await getSupabaseProfiles(env,u._accessToken,[...new Set([...authorIds,...readerIds])]);
   const readBy=new Map(),reactions=new Map();
