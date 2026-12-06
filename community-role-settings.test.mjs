@@ -117,6 +117,17 @@ test("custom community role can manage channels when that permission is enabled"
  assert.equal(inserted.args[2],"運営連絡");
 });
 
+test("custom community roles without manageChannels are denied channel creation",async t=>{
+ mockAuth(t);
+ const db=new FakeD1({firstValue:sql=>{
+  if(sql.includes("SELECT r.name AS role,r.permissions_json FROM community_members"))return{role:"閲覧担当",permissions_json:'{"sendMessages":true}'};
+  return null;
+ }});
+ const response=await worker.fetch(request("/communities/community-1/channels","POST",{name:"勝手に作られない"}),baseEnv(db));
+ assert.equal(response.status,403);
+ assert.equal(db.calls.length,0);
+});
+
 test("member role assignment accepts a community role id rather than only a built-in role name",async t=>{
  mockAuth(t);
  const db=new FakeD1({firstValue:(sql,args)=>{
