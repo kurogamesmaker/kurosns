@@ -2905,13 +2905,14 @@ function openQuoteComposer(post){
 }
 function renderQuotedPost(quoted,unavailable){
   if(!quoted)return unavailable?h('div','quoted-post-unavailable','元の投稿は表示できません'):null;
-  const card=h('button','quoted-post');card.type='button';card.setAttribute('aria-label','引用元の投稿を開く');
+  const card=h('div','quoted-post');card.setAttribute('role','button');card.tabIndex=0;card.setAttribute('aria-label','引用元の投稿を開く');
   const head=h('div','quoted-post-head');head.append(h('b',null,quoted.name||'ユーザー'),h('small',null,'@'+(quoted.handle||'')+' · '+ago(quoted.ts)));
   const body=h('div','quoted-post-body');rich(body,quoted.text||'');
   card.append(head,body);
   const imageUrl=safeImg(quoted.img||'');
   if(imageUrl){const image=h('img','quoted-post-image');image.src=imageUrl;image.loading='lazy';image.alt='引用元の投稿画像';card.appendChild(image)}
   card.onclick=event=>{event.stopPropagation();if(event.target.closest('.lnk'))return;openThread(quoted.id)};
+  card.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openThread(quoted.id)}};
   return card;
 }
 function postEl(p,full){
