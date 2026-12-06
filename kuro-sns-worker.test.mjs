@@ -546,6 +546,31 @@ test("GET /conversations/:id/messages returns typed media attachments",async t=>
  assert.equal(data.items[0].img,"https://cdn.example.test/video.mp4");
 });
 
+
+test("GET /conversations/:id/messages includes group read-member names and counts",async t=>{
+ mockSupabaseProfiles(t);
+ const groupDb=new FakeD1({
+  firstValue:sql=>sql.includes("SELECT 1 FROM group_members")?{ok:1}:null,
+  allRows:sql=>{
+   if(sql.includes("FROM group_messages m"))return [{
+    id:"message-read-1",group_id:"group-1",sender_id:PEER_ID,body:"既読確認",media_json:"[]",payload:"{}",created_at:123,edited_at:null,read_at:123,pinned:0
+   }];
+   if(sql.includes("SELECT user_id FROM group_members"))return [{user_id:USER_ID},{user_id:PEER_ID}];
+   if(sql.includes("SELECT rr.message_id,rr.user_id,rr.read_at"))return [{message_id:"message-read-1",user_id:USER_ID,read_at:123}];
+   return [];
+  }
+ });
+ const response=await worker.fetch(new Request("https://example.test/api/conversations/group-1/messages",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_DM:new FakeD1(),DB_GROUP:groupDb});
+ assert.equal(response.status,200);
+ const item=(await response.json()).items[0];
+ assert.equal(item.readCount,1);
+ assert.equal(item.readTotal,1);
+ assert.equal(item.readBy[0].id,USER_ID);
+ assert.equal(item.readBy[0].name,"テストユーザー");
+});
+
 function makeAuthGateEnv(){
  const hubs=new Map();
  const REALTIME={
