@@ -14,6 +14,17 @@ function normalizeChatMedia(body){
  }).filter(Boolean);
 }
 function mediaUrl(item){return typeof item==="string"?item:String(item?.url||"");}
+function mediaPreview(media){
+ const items=Array.isArray(media)?media.filter(Boolean):[];
+ if(!items.length)return "";
+ const types=items.map(item=>String(item&&typeof item==="object"?item.type||"image":"image").toLowerCase());
+ const labels={image:"写真",video:"動画",audio:"音声",file:"ファイル"};
+ if(types.every(type=>type===types[0])){
+  const label=labels[types[0]]||"添付ファイル";
+  return items.length>1?`${label}（${items.length}件）`:label;
+ }
+ return `添付ファイル（${items.length}件）`;
+}
 const CORS_METHODS="GET,POST,PATCH,PUT,DELETE,OPTIONS";
 const CORS_HEADERS="authorization,content-type,apikey,x-client-info,x-supabase-api-version,accept-profile,content-profile,prefer,range";
 function normalizeOrigin(value){
