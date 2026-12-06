@@ -103,6 +103,20 @@ test("community role list returns stored ids, colors and permission data to memb
  assert.equal(roles[0].permissions.manageChannels,true);
 });
 
+
+test("custom community role can manage channels when that permission is enabled",async t=>{
+ mockAuth(t);
+ const db=new FakeD1({firstValue:sql=>{
+  if(sql.includes("SELECT r.name AS role,r.permissions_json FROM community_members"))return{role:"イベント担当",permissions_json:'{"manageChannels":true}'};
+  return null;
+ }});
+ const response=await worker.fetch(request("/communities/community-1/channels","POST",{name:"運営連絡"}),baseEnv(db));
+ assert.equal(response.status,201);
+ const inserted=db.calls.find(call=>call.sql.includes("INSERT INTO community_channels"));
+ assert.ok(inserted);
+ assert.equal(inserted.args[2],"運営連絡");
+});
+
 test("member role assignment accepts a community role id rather than only a built-in role name",async t=>{
  mockAuth(t);
  const db=new FakeD1({firstValue:(sql,args)=>{
