@@ -476,10 +476,10 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
  .shell{flex-direction:column-reverse;min-width:0;height:100dvh}
  .nav{width:100%;height:calc(64px + env(safe-area-inset-bottom));flex:none;flex-direction:row;padding:0 4px env(safe-area-inset-bottom);border-right:0;border-top:1px solid #303047;background:#17172b;color:#f4f4ff;justify-content:space-around;gap:0}
  .logo,.post-btn,.me{display:none}
- .navitem{width:auto;min-width:0;max-width:84px;flex:1;justify-content:center;padding:0;height:58px;color:#c5c5d8;border-radius:12px}
+ .navitem{width:auto;min-width:0;max-width:84px;flex:1;justify-content:center;padding:0;height:58px;color:#ffffff;border-radius:12px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.35)}
  .navitem:hover{background:rgba(255,255,255,.08)}
- .navitem.active{background:rgba(99,102,241,.24);color:#c7d2fe}
- .navitem svg.i{width:21px;height:21px}
+ .navitem.active{background:#5548e8;color:#ffffff;box-shadow:0 0 0 1px rgba(255,255,255,.28),0 2px 8px rgba(0,0,0,.22)}
+ .navitem svg.i{width:22px;height:22px;stroke-width:2.3}
  .navitem .badge{position:absolute;top:4px;right:calc(50% - 23px);margin:0}
  /* 入力中は下部ナビを退避し、キーボードと入力欄の領域を確保 */
  .shell:has(input:focus,textarea:focus,[contenteditable="true"]:focus) .nav{display:none}
