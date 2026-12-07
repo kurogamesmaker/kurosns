@@ -1,5 +1,8 @@
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const now=()=>Date.now(), id=()=>crypto.randomUUID();
+const KURO_STICKER_IDS=new Set(["joy","love","sad","surprise","angry","sleep","ok","clap","heart","sorry","fire","party"]);
+function normalizeSticker(value){const id=typeof value==="string"?value:(value&&typeof value==="object"?String(value.id||""):"");return KURO_STICKER_IDS.has(id)?{id}:null}
+
 const clientMessageId=value=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value||""))?String(value):id();
 const parse=async r=>{try{return await r.json()}catch{return{}}};
 function normalizeHashtag(value){
@@ -1203,27 +1206,27 @@ async function route(request,env,u){
   const direct=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_participants WHERE conversation_id=? AND user_id=?",x[1],u.id));
   if(direct){
    const existing=await first(stmt(env.DB_DM,"SELECT id,sender_id,body,media_json,payload,created_at FROM direct_messages WHERE id=? AND conversation_id=?",mid,x[1]));
-   if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null});}
-   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}),ts));
+   if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}),ts));
    await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,x[1]));
    const recipients=await all(stmt(env.DB_DM,"SELECT user_id FROM direct_participants WHERE conversation_id=? AND user_id<>?",x[1],u.id));
    for(const recipient of recipients){
     await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからメッセージが届きました",{conversationId:x[1],handle:u.handle});
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}});
    }
   }else{
    const group=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
    if(!group)return bad("会話に参加していません",403);
    const existing=await first(stmt(env.DB_GROUP,"SELECT id,sender_id,body,media_json,payload,created_at FROM group_messages WHERE id=? AND group_id=?",mid,x[1]));
-   if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null});}
-   await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}),ts));
+   if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
+   await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}),ts));
    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET updated_at=? WHERE id=?",ts,x[1]));
    const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND user_id<>? AND left_at IS NULL",x[1],u.id));
    const notificationRecipientIds=[];
    for(const recipient of recipients){
     const mute=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",x[1],recipient.user_id));
     if(Number(mute?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle})}
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}});
    }
    if(b.replyTo&&b.replyTo.id){
     const parent=await first(stmt(env.DB_GROUP,"SELECT sender_id,body FROM group_messages WHERE id=? AND group_id=? AND deleted_at IS NULL",String(b.replyTo.id),x[1]));
@@ -1687,24 +1690,24 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   if(perms.sendMessages===false)return bad("送信権限がありません",403);
   const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b);
   const replyInfo=b.replyTo&&typeof b.replyTo==="object"?b.replyTo:null,replyId=replyInfo?String(replyInfo.id||""):String(b.replyTo||"");
-  const payload={replyTo:replyInfo,forwardedFrom:b.forwardedFrom||null};
+  const payload={replyTo:replyInfo,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)};
   if(b.pollId)payload.pollId=String(b.pollId);if(b.eventId)payload.eventId=String(b.eventId);
   const existing=await first(stmt(env.DB_COMMUNITY,"SELECT id,author_id,body,media_json,reply_to,payload,created_at FROM community_messages WHERE id=? AND channel_id=?",mid,channelId));
-  if(existing){if(String(existing.author_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,uid:u.id,name:u.name,handle:u.handle,text:existing.body||"",img:priorMedia[0]?.url||priorMedia[0]||"",media:priorMedia,ts:existing.created_at,mine:true,replyTo:prior.replyTo||existing.reply_to||null,forwardedFrom:prior.forwardedFrom||null});}
+  if(existing){if(String(existing.author_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,uid:u.id,name:u.name,handle:u.handle,text:existing.body||"",img:priorMedia[0]?.url||priorMedia[0]||"",media:priorMedia,ts:existing.created_at,mine:true,replyTo:prior.replyTo||existing.reply_to||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
   await run(stmt(env.DB_COMMUNITY,"INSERT INTO community_messages(id,channel_id,author_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,channelId,u.id,messageText,JSON.stringify(media),replyId||null,JSON.stringify(payload),ts));
   const recipients=await all(stmt(env.DB_COMMUNITY,"SELECT m.user_id FROM community_members m JOIN community_channels c ON c.community_id=m.community_id WHERE c.id=? AND m.user_id<>?",channelId,u.id));
   const notificationRecipientIds=[];
   for(const recipient of recipients){
    const channelSettings=await first(stmt(env.DB_COMMUNITY,"SELECT muted FROM community_channel_settings WHERE channel_id=? AND user_id=?",channelId,recipient.user_id));
    if(Number(channelSettings?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"community",u.name+"さんが #"+String(member.channel_name||"チャンネル")+" に投稿しました",{communityId:member.community_id,channelId,messageId:mid,handle:u.handle})}
-   await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:messageText,img:media[0]?.url||media[0]||"",media,ts,...realtimeSenderFields(u),replyTo:replyInfo,forwardedFrom:payload.forwardedFrom}});
+   await broadcast(env,recipient.user_id,{type:"community_message",channelId,message:{id:mid,text:messageText,img:media[0]?.url||media[0]||"",media,ts,...realtimeSenderFields(u),replyTo:replyInfo,forwardedFrom:payload.forwardedFrom,sticker:payload.sticker}});
   }
   if(replyId){
    const parent=await first(stmt(env.DB_COMMUNITY,"SELECT author_id,body FROM community_messages WHERE id=? AND channel_id=? AND deleted_at IS NULL",replyId,channelId));
    if(parent&&notificationRecipientIds.includes(String(parent.author_id)))await notify(env,parent.author_id,u.id,"reply",u.name+"さんがあなたのメッセージに返信しました",{communityId:member.community_id,channelId,messageId:mid,replyTo:replyId,snippet:messageText.slice(0,180)});
   }
   await notifyMentions(env,u,messageText,{communityId:member.community_id,channelId,messageId:mid},[],notificationRecipientIds);
-  return json({id:mid,uid:u.id,name:u.name,handle:u.handle,text:messageText,img:media[0]?.url||media[0]||"",media,ts,mine:true,replyTo:replyInfo,forwardedFrom:payload.forwardedFrom},201);
+  return json({id:mid,uid:u.id,name:u.name,handle:u.handle,text:messageText,img:media[0]?.url||media[0]||"",media,ts,mine:true,replyTo:replyInfo,forwardedFrom:payload.forwardedFrom,sticker:payload.sticker},201);
  }
  x=p.match(/^\/channels\/([^/]+)$/);
  if(x&&m==="PATCH"){const b=await body(request),member=await first(stmt(env.DB_COMMUNITY,"SELECT c.community_id,r.name AS role,r.permissions_json FROM community_channels c JOIN community_members m ON m.community_id=c.community_id LEFT JOIN community_roles r ON r.id=m.role_id WHERE c.id=? AND m.user_id=?",x[1],u.id));if(!member||(!["owner","admin"].includes(member.role)&&!communityRoleAllows(member,"manageChannels")))return bad("チャンネルを管理できる権限がありません",403);await run(stmt(env.DB_COMMUNITY,"UPDATE community_channels SET name=COALESCE(?,name),topic=COALESCE(?,topic) WHERE id=?",b.name?String(b.name).slice(0,50):null,b.topic!=null?String(b.topic).slice(0,200):null,x[1]));return json({ok:true});}
