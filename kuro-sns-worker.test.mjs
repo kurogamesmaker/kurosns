@@ -152,6 +152,9 @@ function mockSupabaseProfiles(t){
    if(idFilter&&idFilter.includes(PEER_ID))return jsonResponse([peerProfile]);
    return jsonResponse([]);
   }
+  if(url.pathname==="/rest/v1/follows"){
+   return jsonResponse(url.searchParams.get("follower_id")==="eq."+USER_ID?[{following_id:PEER_ID}]:[]);
+  }
   throw new Error("Unexpected Supabase request "+url.pathname);
  };
  t.after(()=>{globalThis.fetch=originalFetch});
@@ -405,6 +408,19 @@ test("GET /posts/:id returns typed media for post detail",async t=>{
  assert.equal(data.post.img,videoUrl);
 });
 
+
+test("GET /users marks followed users using the Supabase follows table",async t=>{
+ const supabaseCalls=mockSupabaseProfiles(t);
+ const socialDb=new FakeD1();
+ const response=await worker.fetch(new Request("https://example.test/api/users",{
+  headers:{authorization:"Bearer verified-access-token"}
+ }),{SUPABASE_URL,SUPABASE_ANON_KEY,DB_SOCIAL:socialDb});
+ assert.equal(response.status,200);
+ const data=await response.json();
+ assert.equal(data.some(user=>user.id===PEER_ID&&user.isFollowing===true),true);
+ assert.ok(supabaseCalls.some(call=>call.url.pathname==="/rest/v1/follows"&&call.url.searchParams.get("select")==="following_id"));
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("FROM follows")),false);
+});
 test("GET /users/:handle counts only top-level posts from the posts database",async t=>{
  mockSupabaseProfiles(t);
  const socialQueries=[];
@@ -680,10 +696,7 @@ test("POST /groups/:id/invites stores a DM invitation card and notifies the invi
   firstValue:sql=>sql.includes("JOIN direct_participants peer")?null:null
  });
  const socialDb=new FakeD1({
-  firstValue:sql=>{
-   if(sql.includes("FROM follows"))return {ok:1};
-   return null;
-  }
+  firstValue:sql=>null
  });
  const response=await worker.fetch(new Request("https://example.test/api/groups/group-1/invites",{
   method:"POST",
@@ -712,6 +725,7 @@ test("POST /groups/:id/invites stores a DM invitation card and notifies the invi
  assert.equal(dmInsert.args[3],"一緒に参加しませんか？");
  assert.ok(dmDb.calls.some(call=>call.sql.includes("UPDATE direct_conversations SET updated_at=?")));
  assert.ok(groupsDb.calls.some(call=>call.sql.includes("UPDATE group_invites SET conversation_id=?,message_id=?")));
+ assert.equal(socialDb.calls.some(call=>call.sql.includes("FROM follows")),false);
  assert.ok(socialDb.calls.some(call=>call.sql.includes("INSERT INTO notifications")&&call.args[1]===PEER_ID));
 });
 
