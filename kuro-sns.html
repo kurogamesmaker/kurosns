@@ -2380,6 +2380,7 @@ function appendRealtimeChatMessage(event){
   const bubble=h('div','bubble');
   if(m.storyReply){const quote=h('div','msg-story-quote');quote.append(h('b',null,'ストーリーへの返信'),h('span',null,m.storyReply.text||'画像のストーリー'));bubble.appendChild(quote)}
   if(m.replyTo){const quote=h('div','msg-reply-quote');quote.textContent=(m.replyTo.name||'返信先')+'：'+(m.replyTo.text||'メッセージ');bubble.appendChild(quote)}
+  if(m.sticker)appendKuroSticker(bubble,m.sticker,false);
   if(m.text){const text=h('div');appendChatText(text,m.text,$('#msgsearch').value.trim());bubble.appendChild(text)}
   const imageUrl=safeImg(m.img);if(imageUrl){const image=h('img','pimg');image.src=imageUrl;image.alt='送信画像';image.loading='lazy';bubble.appendChild(image)}
   appendChatReactions(m,bubble,conversationId);
