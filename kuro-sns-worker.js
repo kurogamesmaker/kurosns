@@ -212,6 +212,11 @@ async function getSupabaseProfileByUsername(env,token,username){
  const rows=await supabaseRest(env,token,"profiles?"+query.toString());
  return Array.isArray(rows)?rows[0]||null:null;
 }
+async function getSupabaseFollowingIds(env,token,userId){
+ const query=new URLSearchParams({select:"following_id",follower_id:"eq."+String(userId||"")});
+ const rows=await supabaseRest(env,token,"follows?"+query.toString());
+ return new Set((Array.isArray(rows)?rows:[]).map(row=>String(row.following_id||"")).filter(value=>PROFILE_UUID.test(value)));
+}
 async function auth(request,env){
  const authorization=request.headers.get("authorization")||"";
  const protocolToken=(request.headers.get("sec-websocket-protocol")||"").split(",").map(v=>v.trim()).find(v=>v.startsWith("bearer."));
@@ -938,9 +943,9 @@ async function route(request,env,u){
   const group=await first(stmt(env.DB_GROUP,"SELECT title,avatar_url FROM group_conversations WHERE id=?",groupId));
   if(!group)return bad("グループが見つかりません",404);
   const invited=[],alreadyMember=[],alreadyInvited=[],notFollowing=[];
+  const followingIds=await getSupabaseFollowingIds(env,u._accessToken,u.id);
   for(const target of targets){
-   const follows=env.DB_SOCIAL?await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,target)):true;
-   if(!follows){notFollowing.push(target);continue;}
+   if(!followingIds.has(String(target))){notFollowing.push(target);continue;}
    const active=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",groupId,target));
    if(active){alreadyMember.push(target);continue;}
 
@@ -1871,12 +1876,14 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   const safeQuery=rawQuery.replace(/[^\p{L}\p{N}_ -]/gu," ").replace(/\s+/g," ").trim();
   const params=new URLSearchParams({select:PROFILE_COLUMNS,order:"updated_at.desc",limit:"50"});
   if(safeQuery)params.set("or","(username.ilike.*"+safeQuery+"*,display_name.ilike.*"+safeQuery+"*)");
-  const people=await supabaseRest(env,u._accessToken,"profiles?"+params.toString());
+  const [people,followingIds]=await Promise.all([
+   supabaseRest(env,u._accessToken,"profiles?"+params.toString()),
+   getSupabaseFollowingIds(env,u._accessToken,u.id)
+  ]);
   const visible=[];
   for(const row of Array.isArray(people)?people:[]){
    if(String(row.id)===u.id||await blocked(env,u.id,String(row.id)))continue;
-   const relation=!!await first(stmt(env.DB_SOCIAL,"SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?",u.id,String(row.id)));
-   visible.push({...profileFromRow(row),isFollowing:relation});
+   visible.push({...profileFromRow(row),isFollowing:followingIds.has(String(row.id))});
   }
   return json(visible);
  }
