@@ -117,7 +117,9 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .ring.add{border:2px dashed #B8B8CC;display:flex;align-items:center;justify-content:center;color:var(--accent);padding:0;background:#fff}
 .ring.add span{font-size:28px;line-height:1}
 .story .story-label{max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:760px){.stories{gap:8px;min-height:144px;padding:9px 14px 10px}.story{width:82px;flex-basis:82px}.story-bubble{width:88px;font-size:10px}.story-bubble-slot{height:40px}.ring{width:60px;height:60px}.ring .avatar{width:54px!important;height:54px!important}.story .story-label{max-width:80px}}
+@media(max-width:760px){
+ /* ダークモードのhtml全体反転を下部ナビ内で相殺し、指定した暗色配色と白文字を維持 */
+ html.dark .nav{filter:invert(1) hue-rotate(180deg)}.stories{gap:8px;min-height:144px;padding:9px 14px 10px}.story{width:82px;flex-basis:82px}.story-bubble{width:88px;font-size:10px}.story-bubble-slot{height:40px}.ring{width:60px;height:60px}.ring .avatar{width:54px!important;height:54px!important}.story .story-label{max-width:80px}}
 .story-modal{z-index:75}
 .story-modal>div.story-stage{width:min(440px,94vw);padding:16px;background:#17172b;color:#fff;border:1px solid #383852;gap:12px}
 .story-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
