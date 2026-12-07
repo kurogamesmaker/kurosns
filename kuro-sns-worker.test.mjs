@@ -150,7 +150,7 @@ function mockSupabaseProfiles(t){
    if(idFilter&&idFilter.includes(USER_ID)&&idFilter.includes(PEER_ID))return jsonResponse([profileRow,peerProfile]);
    if(idFilter&&idFilter.includes(USER_ID))return jsonResponse([profileRow]);
    if(idFilter&&idFilter.includes(PEER_ID))return jsonResponse([peerProfile]);
-   return jsonResponse([]);
+   return jsonResponse(usernameFilter?[]:[peerProfile]);
   }
   if(url.pathname==="/rest/v1/follows"){
    return jsonResponse(url.searchParams.get("follower_id")==="eq."+USER_ID?[{following_id:PEER_ID}]:[]);
