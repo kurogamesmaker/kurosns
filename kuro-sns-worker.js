@@ -1222,7 +1222,7 @@ async function route(request,env,u){
   return json({items,next});
  }
  if(x&&m==="POST"){
-  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b),sticker=await sticker;
+  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b),sticker=await normalizeSticker(b.sticker);
   if(!messageText&&!media.length&&!sticker)return bad("文章、メディア、またはスタンプを追加してください",400);
   const direct=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_participants WHERE conversation_id=? AND user_id=?",x[1],u.id));
   if(direct){
