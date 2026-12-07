@@ -1,7 +1,21 @@
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const now=()=>Date.now(), id=()=>crypto.randomUUID();
 const KURO_STICKER_IDS=new Set(["joy","love","sad","surprise","angry","sleep","ok","clap","heart","sorry","fire","party"]);
-function normalizeSticker(value){const id=typeof value==="string"?value:(value&&typeof value==="object"?String(value.id||""):"");return KURO_STICKER_IDS.has(id)?{id}:null}
+async function normalizeSticker(value){
+ const stickerId=typeof value==="string"?value:(value&&typeof value==="object"?String(value.id||""):"");
+ if(KURO_STICKER_IDS.has(stickerId))return{id:stickerId};
+ if(!value||typeof value!=="object"||stickerId!=="custom")return null;
+ const packId=String(value.packId||""),customStickerId=String(value.stickerId||"");
+ const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+ if(!uuidPattern.test(packId)||!uuidPattern.test(customStickerId))return null;
+ const response=await fetch("https://kurolab.cc.cd/api/kuro-economy/public-stickers",{headers:{accept:"application/json"}});
+ if(!response.ok)throw new Error("公開スタンプを確認できませんでした。");
+ const data=await response.json().catch(()=>({})),packs=Array.isArray(data?.packs)?data.packs:[];
+ const pack=packs.find(item=>String(item.id)===packId);
+ const sticker=pack&&Array.isArray(pack.stickers)?pack.stickers.find(item=>String(item.id)===customStickerId):null;
+ if(!sticker||typeof sticker.imageUrl!=="string"||!sticker.imageUrl.startsWith("https://cprvpphlfpmiegjiutjn.supabase.co/storage/v1/object/public/kuro-store-assets/stickers/"))return null;
+ return{id:"custom",packId,stickerId:customStickerId,name:String(sticker.name||"スタンプ").slice(0,30),imageUrl:sticker.imageUrl};
+}
 
 const clientMessageId=value=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value||""))?String(value):id();
 const parse=async r=>{try{return await r.json()}catch{return{}}};
@@ -569,6 +583,12 @@ async function ensureOfficialCommunity(env,token,userId){
 async function route(request,env,u){
  const url=new URL(request.url),p=url.pathname.replace(/^\/api/,"").replace(/\/$/,"")||"/",m=request.method;
  if(p==="/health")return json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"});
+ if(p==="/stickers"&&m==="GET"){
+  const response=await fetch("https://kurolab.cc.cd/api/kuro-economy/public-stickers",{headers:{accept:"application/json"}});
+  if(!response.ok)return bad("公開スタンプを読み込めませんでした",502);
+  const data=await response.json().catch(()=>({}));
+  return json({packs:Array.isArray(data?.packs)?data.packs:[]});
+ }
  if(p==="/me"&&m==="GET"){await ensureOfficialCommunity(env,u._accessToken,u.id);return json(profile(u));}
  if(p==="/me"&&m==="PATCH"){
   const b=await body(request);
@@ -1202,31 +1222,32 @@ async function route(request,env,u){
   return json({items,next});
  }
  if(x&&m==="POST"){
-  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b);
+  const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b),sticker=await sticker;
+  if(!messageText&&!media.length&&!sticker)return bad("文章、メディア、またはスタンプを追加してください",400);
   const direct=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_participants WHERE conversation_id=? AND user_id=?",x[1],u.id));
   if(direct){
    const existing=await first(stmt(env.DB_DM,"SELECT id,sender_id,body,media_json,payload,created_at FROM direct_messages WHERE id=? AND conversation_id=?",mid,x[1]));
    if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
-   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}),ts));
+   await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:sticker}),ts));
    await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,x[1]));
    const recipients=await all(stmt(env.DB_DM,"SELECT user_id FROM direct_participants WHERE conversation_id=? AND user_id<>?",x[1],u.id));
    for(const recipient of recipients){
     await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからメッセージが届きました",{conversationId:x[1],handle:u.handle});
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:sticker}});
    }
   }else{
    const group=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
    if(!group)return bad("会話に参加していません",403);
    const existing=await first(stmt(env.DB_GROUP,"SELECT id,sender_id,body,media_json,payload,created_at FROM group_messages WHERE id=? AND group_id=?",mid,x[1]));
    if(existing){if(String(existing.sender_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,mine:true,name:u.name,text:existing.body||"",img:mediaUrl(priorMedia[0])||"",media:priorMedia,ts:existing.created_at,replyTo:prior.replyTo||null,storyReply:prior.storyReply||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
-   await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}),ts));
+   await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",mid,x[1],u.id,messageText,JSON.stringify(media),b.replyTo?.id||null,JSON.stringify({replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:sticker}),ts));
    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET updated_at=? WHERE id=?",ts,x[1]));
    const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND user_id<>? AND left_at IS NULL",x[1],u.id));
    const notificationRecipientIds=[];
    for(const recipient of recipients){
     const mute=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",x[1],recipient.user_id));
     if(Number(mute?.muted)!==1){notificationRecipientIds.push(String(recipient.user_id));await notify(env,recipient.user_id,u.id,"dm",u.name+"さんからグループメッセージが届きました",{conversationId:x[1],group:true,handle:u.handle})}
-    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)}});
+    await broadcast(env,recipient.user_id,{type:"message",conversationId:x[1],group:true,message:{id:mid,text:messageText,img:mediaUrl(media[0])||"",media,ts,...realtimeSenderFields(u),replyTo:b.replyTo||null,storyReply:b.storyReply||null,forwardedFrom:b.forwardedFrom||null,sticker:sticker}});
    }
    if(b.replyTo&&b.replyTo.id){
     const parent=await first(stmt(env.DB_GROUP,"SELECT sender_id,body FROM group_messages WHERE id=? AND group_id=? AND deleted_at IS NULL",String(b.replyTo.id),x[1]));
@@ -1690,7 +1711,9 @@ x=p.match(/^\/channels\/([^/]+)\/messages$/);
   if(perms.sendMessages===false)return bad("送信権限がありません",403);
   const b=await body(request),mid=clientMessageId(b.clientId),ts=now(),messageText=String(b.text||"").slice(0,5000),media=normalizeChatMedia(b);
   const replyInfo=b.replyTo&&typeof b.replyTo==="object"?b.replyTo:null,replyId=replyInfo?String(replyInfo.id||""):String(b.replyTo||"");
-  const payload={replyTo:replyInfo,forwardedFrom:b.forwardedFrom||null,sticker:normalizeSticker(b.sticker)};
+  const sticker=await normalizeSticker(b.sticker);
+  if(!messageText&&!media.length&&!sticker&&!b.pollId&&!b.eventId)return bad("文章、メディア、またはスタンプを追加してください",400);
+  const payload={replyTo:replyInfo,forwardedFrom:b.forwardedFrom||null,sticker};
   if(b.pollId)payload.pollId=String(b.pollId);if(b.eventId)payload.eventId=String(b.eventId);
   const existing=await first(stmt(env.DB_COMMUNITY,"SELECT id,author_id,body,media_json,reply_to,payload,created_at FROM community_messages WHERE id=? AND channel_id=?",mid,channelId));
   if(existing){if(String(existing.author_id)!==String(u.id))return bad("メッセージIDが既に使用されています",409);let prior={},priorMedia=[];try{prior=JSON.parse(existing.payload||"{}")}catch{}try{priorMedia=JSON.parse(existing.media_json||"[]")}catch{}return json({id:existing.id,uid:u.id,name:u.name,handle:u.handle,text:existing.body||"",img:priorMedia[0]?.url||priorMedia[0]||"",media:priorMedia,ts:existing.created_at,mine:true,replyTo:prior.replyTo||existing.reply_to||null,forwardedFrom:prior.forwardedFrom||null,sticker:prior.sticker||null});}
