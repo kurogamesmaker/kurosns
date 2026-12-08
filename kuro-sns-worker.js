@@ -1276,7 +1276,9 @@ async function route(request,env,u){
   const b=await body(request),emoji=String(b.emoji||"❤️");
   const choices=new Set(["❤️","😂","😮","👍","🙏","🔥","👏","🥰","🎉","😢"]);
   if(!choices.has(emoji))return bad("このリアクションは利用できません",400);
-  const direct=await first(stmt(env.DB_DM,"SELECT sender_id FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1]));
+  const participant=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_participants WHERE conversation_id=? AND user_id=?",x[1],u.id));
+  const direct=participant?await first(stmt(env.DB_DM,"SELECT sender_id FROM direct_messages WHERE id=? AND conversation_id=?",x[2],x[1])):null;
+  if(participant&&!direct)return bad("メッセージが見つかりません",404);
   if(direct){
    const existing=await first(stmt(env.DB_DM,"SELECT 1 FROM direct_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
    if(existing)await run(stmt(env.DB_DM,"DELETE FROM direct_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
@@ -1286,6 +1288,8 @@ async function route(request,env,u){
    }
    return json({ok:true,active:!existing});
   }
+  const groupMember=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=? AND left_at IS NULL",x[1],u.id));
+  if(!groupMember)return bad("グループに参加していません",403);
   const group=await first(stmt(env.DB_GROUP,"SELECT sender_id FROM group_messages WHERE id=? AND group_id=?",x[2],x[1]));
   if(!group)return bad("メッセージが見つかりません",404);
   const existing=await first(stmt(env.DB_GROUP,"SELECT 1 FROM group_reactions WHERE message_id=? AND user_id=? AND reaction=?",x[2],u.id,emoji));
