@@ -47,7 +47,12 @@ class FakeD1 {
             if (sql.includes("FROM posts WHERE author_id=? AND parent_id IS NULL")) return { total: 10 };
             if (sql.includes("FROM posts WHERE author_id=? AND parent_id IS NOT NULL")) return { total: 2 };
             if (sql.includes("FROM comments WHERE author_id=?")) return { total: 6 };
-            if (sql.includes("FROM direct_messages")) return { total: 17 };
+            if (sql.includes("FROM direct_messages")) {
+              const excludesInviteAutoReplies =
+                sql.includes("json_extract(payload,'$.groupInviteResponse') IS NULL") &&
+                sql.includes("json_extract(payload,'$.communityInviteResponse') IS NULL");
+              return { total: excludesInviteAutoReplies ? 17 : 20 };
+            }
             if (sql.includes("FROM group_messages")) return { total: 5 };
             if (sql.includes("FROM group_members")) return { total: 3 };
             if (sql.includes("FROM direct_participants")) return { total: 4 };
@@ -105,6 +110,8 @@ test("signed KUROADMIN request reads live user statistics from the SNS D1 bindin
 
   const dmQuery = env.DB_DM.calls.find(call => call.sql.includes("FROM direct_messages"));
   assert.match(dmQuery.sql, /deleted_at IS NULL/);
+  assert.match(dmQuery.sql, /json_extract\(payload,'\\.\$groupInviteResponse'\) IS NULL/);
+  assert.match(dmQuery.sql, /json_extract\(payload,'\\.\$communityInviteResponse'\) IS NULL/);
   const groupQuery = env.DB_GROUP.calls.find(call => call.sql.includes("FROM group_messages"));
   assert.match(groupQuery.sql, /deleted_at IS NULL/);
   assert.match(groupQuery.sql, /json_extract\(payload,'\$.systemEvent'\) IS NULL/);
