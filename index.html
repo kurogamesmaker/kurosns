@@ -966,6 +966,8 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 .auth-apple-mark{display:inline-flex;align-items:center;justify-content:center;color:#111}.auth-apple-mark svg{display:block;width:15px;height:17px;fill:currentColor}
 .auth-discord-btn{grid-column:1/-1;background:#5865f2;border-color:#5865f2;color:#fff}.auth-discord-btn:hover{background:#4752c4;border-color:#4752c4}.auth-discord-mark{font-size:18px;font-weight:900;line-height:1}
 .auth-note{min-height:18px;margin:-4px 0 0;color:var(--muted);font-size:11px;line-height:1.6;text-align:center}
+/* KURO SNS sticker picker */
+.sticker-open{font-size:21px;line-height:1;flex:none}.sticker-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:14px}.sticker-choice{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:82px;padding:9px 4px;border:1px solid var(--line);border-radius:13px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}.sticker-choice .sticker-emoji{font-size:32px;line-height:1.2}.sticker-choice .sticker-label{font-size:11px;font-weight:700}.msg-sticker{display:block;font-size:48px;line-height:1.25;padding:3px 0}.cm-sticker{display:block;font-size:44px;line-height:1.25;padding:3px 0}@media(max-width:680px){.sticker-picker-grid{gap:7px}.sticker-choice{min-height:76px}.msg-sticker{font-size:44px}}
 @media(max-width:520px){
   #login.auth-screen{padding:12px}
   #login.auth-screen>div.auth-card{max-height:calc(100vh - 24px);padding:22px 18px;border-radius:20px;gap:15px}
@@ -1174,7 +1176,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
       <label class="search sm"><svg class="i" style="width:18px;height:18px"><use href="#search"/></svg><span class="sr">このコミュニティ内を検索</span><input type="text" id="cq" placeholder="メッセージを検索"></label>
       <button class="iconbtn" id="mtoggle" aria-label="メンバー一覧"><svg class="i"><use href="#users"/></svg></button></div>
     <div class="msgs" id="cmsgs"></div><div class="chat-message-menu" id="communitymessagemenu" role="menu" hidden></div>
-    <div class="community-reply-preview" id="communityreplypreview" hidden><div style="min-width:0"><b>返信先</b><span id="communityreplytext"></span></div><button type="button" id="communityreplycancel" aria-label="返信を解除">×</button></div><div class="composer2" id="cform" aria-label="コミュニティのメッセージ入力"><div class="field"><label class="sr" for="cinput">メッセージ</label><input id="cinput" type="text" autocomplete="off" maxlength="1000" placeholder="チャンネルを選択してください" disabled><button type="button" class="iconbtn" id="cimg" aria-label="写真を送る" disabled><svg class="i"><use href="#image"/></svg></button><button type="button" class="send" id="csend" data-submit aria-label="メッセージを送信" disabled><svg class="i" style="width:18px;height:18px"><use href="#send"/></svg></button></div></div>
+    <div class="community-reply-preview" id="communityreplypreview" hidden><div style="min-width:0"><b>返信先</b><span id="communityreplytext"></span></div><button type="button" id="communityreplycancel" aria-label="返信を解除">×</button></div><div class="composer2" id="cform" aria-label="コミュニティのメッセージ入力"><div class="field"><label class="sr" for="cinput">メッセージ</label><input id="cinput" type="text" autocomplete="off" maxlength="1000" placeholder="チャンネルを選択してください" disabled><button type="button" class="iconbtn sticker-open" id="csticker" aria-label="スタンプを送る" disabled>☺</button><button type="button" class="iconbtn" id="cimg" aria-label="写真を送る" disabled><svg class="i"><use href="#image"/></svg></button><button type="button" class="send" id="csend" data-submit aria-label="メッセージを送信" disabled><svg class="i" style="width:18px;height:18px"><use href="#send"/></svg></button></div></div>
   </div>
   <aside class="members" id="members"><label class="search"><svg class="i" style="width:18px;height:18px"><use href="#search"/></svg><span class="sr">メンバーを検索</span><input type="text" id="mq" placeholder="メンバーを検索"></label><div id="mlist"></div></aside>
 </section>
@@ -1190,7 +1192,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
     <div class="chatbody" id="chatbody"><div class="chat-empty"><strong>トークを選んでください</strong><span>左側の一覧から会話を選ぶと、ここにメッセージが表示されます。</span></div></div>
     <div class="chat-reply-preview" id="chatreplypreview" hidden><div><small>返信先</small><span id="chatreplytext"></span></div><button type="button" id="chatreplycancel" aria-label="返信を解除">×</button></div>
     <div class="chat-message-menu" id="chatmessagemenu" role="menu" hidden></div>
-    <div class="inputbar" id="chatform" hidden><button type="button" class="iconbtn" id="chimg" aria-label="写真を送る"><svg class="i"><use href="#image"/></svg></button>
+    <div class="inputbar" id="chatform" hidden><button type="button" class="iconbtn sticker-open" id="chatsticker" aria-label="スタンプを送る">☺</button><button type="button" class="iconbtn" id="chimg" aria-label="写真を送る"><svg class="i"><use href="#image"/></svg></button>
       <div class="field"><label class="sr" for="msg">メッセージ</label><input id="msg" type="text" placeholder="メッセージを入力" autocomplete="off"></div>
       <button type="button" class="send" data-submit aria-label="送信"><svg class="i" style="width:20px;height:20px"><use href="#send"/></svg></button></div>
   </div>
@@ -2351,6 +2353,11 @@ async function markConversationNotificationsRead(conversationId){
     }
   }
 }
+const KURO_STICKERS=[{id:'joy',emoji:'😆',label:'やったー'},{id:'love',emoji:'🥰',label:'ありがとう'},{id:'sad',emoji:'😭',label:'かなしい'},{id:'surprise',emoji:'😳',label:'びっくり'},{id:'angry',emoji:'😤',label:'ぷんぷん'},{id:'sleep',emoji:'😴',label:'おやすみ'},{id:'ok',emoji:'👌',label:'OK！'},{id:'clap',emoji:'👏',label:'拍手'},{id:'heart',emoji:'💖',label:'だいすき'},{id:'sorry',emoji:'🙏',label:'ごめんね'},{id:'fire',emoji:'🔥',label:'最高！'},{id:'party',emoji:'🎉',label:'おめでとう'}];
+function getKuroSticker(value){const id=typeof value==='string'?value:(value&&value.id);return KURO_STICKERS.find(sticker=>sticker.id===id)||null}
+function appendKuroSticker(target,value,community=false){const sticker=getKuroSticker(value);if(!sticker||!target)return false;const node=h('span',community?'cm-sticker':'msg-sticker',sticker.emoji);node.setAttribute('role','img');node.setAttribute('aria-label',sticker.label+'スタンプ');target.appendChild(node);return true}
+function openKuroStickerPicker(onPick){dlg('スタンプ',(box,close)=>{const grid=h('div','sticker-picker-grid');KURO_STICKERS.forEach(sticker=>{const button=h('button','sticker-choice');button.type='button';button.append(h('span','sticker-emoji',sticker.emoji),h('span','sticker-label',sticker.label));button.onclick=()=>{close();onPick({id:sticker.id})};grid.appendChild(button)});box.appendChild(grid)})}
+
 function appendRealtimeChatMessage(event){
   const message=event.message,conversationId=String(event.conversationId||'');
   if(!message||!message.id||!conversationId)return;
@@ -2376,6 +2383,7 @@ function appendRealtimeChatMessage(event){
   const bubble=h('div','bubble');
   if(m.storyReply){const quote=h('div','msg-story-quote');quote.append(h('b',null,'ストーリーへの返信'),h('span',null,m.storyReply.text||'画像のストーリー'));bubble.appendChild(quote)}
   if(m.replyTo){const quote=h('div','msg-reply-quote');quote.textContent=(m.replyTo.name||'返信先')+'：'+(m.replyTo.text||'メッセージ');bubble.appendChild(quote)}
+  if(m.sticker)appendKuroSticker(bubble,m.sticker,false);
   if(m.text){const text=h('div');appendChatText(text,m.text,$('#msgsearch').value.trim());bubble.appendChild(text)}
   const imageUrl=safeImg(m.img);if(imageUrl){const image=h('img','pimg');image.src=imageUrl;image.alt='送信画像';image.loading='lazy';bubble.appendChild(image)}
   appendChatReactions(m,bubble,conversationId);
@@ -3292,7 +3300,7 @@ const canManageCommunity=c=>!!c&&(c.role==='owner'||c.role==='admin');
 const RL={owner:'オーナー',admin:'管理者',moderator:'モデレーター',member:'メンバー'},RK={owner:4,admin:3,moderator:2,member:1};
 function updateCommunityComposer(channel=cur()&&C.chs.find(x=>String(x.id)===String(C.chid))){
   const community=cur(),enabled=!!channel&&!!community&&hasCommunityPermission(community,'sendMessages'),input=$('#cinput');
-  input.disabled=!enabled||communitySendBusy;$('#cimg').disabled=!enabled||communitySendBusy||!hasCommunityPermission(community,'attachFiles');
+  input.disabled=!enabled||communitySendBusy;$('#csticker').disabled=!enabled||communitySendBusy;$('#cimg').disabled=!enabled||communitySendBusy||!hasCommunityPermission(community,'attachFiles');
   $('#csend').disabled=!enabled||communitySendBusy||!input.value.trim();
   input.placeholder=enabled?'#'+channel.name+' へメッセージを送る':(community?'メッセージ送信権限がありません':'チャンネルを選択してください');
   $('#cform').setAttribute('aria-label',enabled?'#'+channel.name+' のメッセージ入力':'チャンネル未選択');
@@ -3479,7 +3487,7 @@ function msgEl(m,ch){
   if(m.canDelete)acts.appendChild(ib('trash','削除',async()=>{if(!await ask('このメッセージを削除しますか?',false))return;await API.deleteChMessage(ch.id,m.id);if(!m.mine){const community=cur();if(community)recordCommunityAudit(community,'メッセージを削除','#'+ch.name+' / '+(m.name||'ユーザー'),'moderation')}loadChMsgs()}));
   if(acts.children.length)nm.appendChild(acts);
   if(m.replyTo){const quote=h('button','community-reply-quote');quote.type='button';quote.textContent=(m.replyTo.name||'返信先')+'：'+(m.replyTo.text||'メッセージ');quote.title='返信元メッセージへ移動';quote.onclick=event=>{event.stopPropagation();if(m.replyTo.id)jumpToCommunityMessage(m.replyTo.id).catch(error=>toast(error.message||'返信元へ移動できませんでした'))};w.appendChild(quote)}
-  const tx=h('div','tx');highlightCommunityMentions(tx,m.text||'');w.append(nm,tx);
+  const tx=h('div','tx');highlightCommunityMentions(tx,m.text||'');w.append(nm,tx);if(m.sticker)appendKuroSticker(w,m.sticker,true);
   const u=safeImg(m.img);if(u){const i=h('img','pimg');i.src=u;w.appendChild(i)}
   appendCommunityReactions(m,w,ch);
   d.setAttribute('role','button');d.tabIndex=0;d.setAttribute('aria-label','メッセージの操作を開く');
@@ -3567,7 +3575,7 @@ async function runSearch(){
   const requestId=++communitySearchRequestId,q=$('#cq').value.trim(),community=cur(),box=$('#cmsgs');if(!community)return;if(!q)return loadChMsgs();
   const communityId=community.id;box.innerHTML='';box.appendChild(h('div','hint','検索中…'));
   try{const list=await API.searchComm(communityId,q);if(requestId!==communitySearchRequestId||String(C.cid)!==String(communityId)||$('#cq').value.trim()!==q)return;box.innerHTML='';box.appendChild(h('div','sect','「'+q+'」の検索結果 — '+list.length+'件'));
-    list.map(normalizeCommunityMessage).forEach(message=>{const b=h('button','cm sres'),w=h('div'),name=h('div','nm');b.type='button';w.style.cssText='flex:1;min-width:0';name.append(h('b',null,message.name),h('span',null,'#'+message.channel+' ・ '+ago(message.ts)));w.append(name,h('div','tx',message.text||'[画像]'));b.append(av(message.name,40,message.avatar),w);b.onclick=()=>{$('#cq').value='';C.chid=message.chid;loadChs().catch(error=>toast(error.message||'チャンネルを開けませんでした'))};box.appendChild(b)});
+    list.map(normalizeCommunityMessage).forEach(message=>{const b=h('button','cm sres'),w=h('div'),name=h('div','nm');b.type='button';w.style.cssText='flex:1;min-width:0';name.append(h('b',null,message.name),h('span',null,'#'+message.channel+' ・ '+ago(message.ts)));const preview=h('div','tx',message.text||(message.sticker?'[スタンプ]':'[画像]'));w.append(name,preview);if(message.sticker)appendKuroSticker(w,message.sticker,true);b.append(av(message.name,40,message.avatar),w);b.onclick=()=>{$('#cq').value='';C.chid=message.chid;loadChs().catch(error=>toast(error.message||'チャンネルを開けませんでした'))};box.appendChild(b)});
     if(!list.length)box.appendChild(h('div','hint','見つかりませんでした'));
   }catch(error){if(requestId===communitySearchRequestId&&String(C.cid)===String(communityId)){box.innerHTML='';box.appendChild(h('div','community-empty','検索できませんでした。'));toast(error.message||'検索に失敗しました')}}
 }
@@ -3595,6 +3603,7 @@ async function cSend(payload){
 $('#cinput').addEventListener('input',()=>updateCommunityComposer());
 sub('#cform',async()=>{const input=$('#cinput'),text=input.value.trim();if(!text||!C.chid||communitySendBusy)return;input.value='';updateCommunityComposer();const sent=await cSend({text});if(!sent){input.value=text;updateCommunityComposer()}});
 $('#cimg').onclick=async()=>{if(!C.chid||communitySendBusy)return;try{const url=await pickUpload();if(url)await cSend({img:url})}catch(error){toast(error.message||'画像を添付できませんでした')}};
+$('#csticker').onclick=()=>{if(!C.chid||communitySendBusy)return;openKuroStickerPicker(sticker=>cSend({sticker}))};
 
 /* ---------- コミュニティの管理ダイアログ ---------- */
 async function runDialogAction(button,pendingLabel,action){
@@ -4614,6 +4623,7 @@ async function loadMsgs(options={}){
         quote.textContent=(m.replyTo.name||'返信先')+'：'+(m.replyTo.text||'メッセージ');
         bubble.appendChild(quote);
       }
+      if(m.sticker)appendKuroSticker(bubble,m.sticker,false);
       if(m.text){
         const text=h('div');
         appendChatText(text,m.text,query);
@@ -4671,6 +4681,7 @@ async function sendChat(payload){
   await Promise.all([loadMsgs(),loadConvs()]);
   await badges();
 }
+$('#chatsticker').onclick=()=>{if(!conv)return;openKuroStickerPicker(sticker=>sendChat({sticker}).catch(error=>toast(error.message||'スタンプを送信できませんでした')))};
 $('#newgroup').onclick=async()=>{
   try{
     const users=await API.users('');
