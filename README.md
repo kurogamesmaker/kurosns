@@ -4,7 +4,7 @@ KURO SNS の本番アプリケーションリポジトリです。
 
 - 本番サイト: https://kurosns.cc.cd
 - API: https://api.kurosns.cc.cd
-- フロントエンド入口: `kuro-sns.html`
+- フロントエンド入口: `index.html`（`kuro-sns.html` も同じ内容に同期）
 - Cloudflare Worker: `kuro-sns-api`
 - Supabase認証・プロフィール: `supabase/`
 - Cloudflare D1マイグレーション: `cloudflare/migrations/`
