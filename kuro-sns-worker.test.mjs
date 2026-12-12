@@ -2039,6 +2039,6 @@ test("Market News sends personal DMs from the canonical Supabase follows table",
  assert.equal(followsCall.url.searchParams.get("following_id"),"eq."+USER_ID);
  assert.equal(followsCall.init.headers.authorization,"Bearer "+SUPABASE_ANON_KEY);
  assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_conversations(")));
- assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_participants(")));
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT OR IGNORE INTO direct_participants(")));
  assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_messages(")));
 });
