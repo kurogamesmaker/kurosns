@@ -713,7 +713,24 @@ async function handleInternalMarketNews(request,env){
 
  if(chatEnabled){
   if(!env.DB_SOCIAL||!env.DB_DM||!env.DB_GROUP)return bad("Market News chat delivery is not configured",503);
-  const followers=await all(stmt(env.DB_SOCIAL,"SELECT follower_id AS user_id FROM follows WHERE followed_id=? AND follower_id<>? ORDER BY created_at DESC LIMIT 500",authorId,authorId));
+  // The canonical KURO SNS follow graph lives in Supabase public.follows
+  // (follower_id -> following_id). DB_SOCIAL.follows is a legacy D1 mirror
+  // with a different column name and is not updated by the current follow UI.
+  let followers=[];
+  try{
+   const followQuery=new URLSearchParams({
+    select:"follower_id",
+    following_id:"eq."+authorId,
+    order:"created_at.desc",
+    limit:"500"
+   });
+   const rows=await supabaseRest(env,env.SUPABASE_ANON_KEY,"follows?"+followQuery.toString());
+   if(!Array.isArray(rows))throw new Error("Supabase follows response is invalid");
+   followers=[...new Set(rows.map(row=>String(row?.follower_id||"")).filter(value=>PROFILE_UUID.test(value)))].map(user_id=>({user_id}));
+  }catch(error){
+   chatFailed++;
+   console.warn("[KURO MARKET NEWS] canonical Supabase follower lookup failed",String(error?.message||error).slice(0,160));
+  }
   for(const follower of followers){
    const targetId=String(follower.user_id||"");
    if(!PROFILE_UUID.test(targetId))continue;
