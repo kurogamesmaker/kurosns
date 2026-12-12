@@ -171,7 +171,8 @@ const PROFILE_COLUMNS="id,username,display_name,bio,avatar_url,website,social_li
 const PROFILE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function profileFromRow(row){
  const socials=row&&row.social_links&&typeof row.social_links==="object"&&!Array.isArray(row.social_links)?row.social_links:{};
- return{id:String(row.id),name:String(row.display_name||row.username||"ユーザー"),handle:String(row.username||""),avatar:String(row.avatar_url||""),bio:String(row.bio||""),link:String(row.website||""),socials,kuroId:String(row.kuro_id||"")};
+ const handle=String(row.username||"");
+ return{id:String(row.id),name:String(row.display_name||handle||"ユーザー"),handle,avatar:String(row.avatar_url||""),bio:String(row.bio||""),link:String(row.website||""),socials,kuroId:String(row.kuro_id||""),isOfficial:handle.toLowerCase()==="kuro_market_news"};
 }
 function cleanPublicUrl(value,fallback=""){
  const raw=String(value===undefined?fallback:value||"").trim().slice(0,2048);
@@ -348,7 +349,7 @@ async function handleAuthGate(request,env){
  }
  return bad("Unsupported auth gate operation",400);
 }
-function profile(u){return{id:u.id,name:u.name,handle:u.handle,avatar:u.avatar,bio:u.bio,link:u.link,socials:u.socials||{},kuroId:u.kuroId||""};}
+function profile(u){return{id:u.id,name:u.name,handle:u.handle,avatar:u.avatar,bio:u.bio,link:u.link,socials:u.socials||{},kuroId:u.kuroId||"",isOfficial:!!u.isOfficial};}
 function realtimeSenderFields(user){
  return{senderId:user.id,senderName:user.name||"ユーザー",senderHandle:user.handle||"",senderAvatar:user.avatar||"",name:user.name||"ユーザー",handle:user.handle||"",avatar:user.avatar||""};
 }
@@ -580,6 +581,42 @@ async function ensureOfficialCommunity(env,token,userId){
  return adminId;
 }
 
+
+async function handleInternalMarketNews(request,env){
+ if(request.method!=="POST")return bad("Method not allowed",405);
+ const secret=String(env.KURO_MARKET_NEWS_SECRET||"");
+ const authorId=String(env.KURO_MARKET_NEWS_USER_ID||"");
+ if(!secret||!PROFILE_UUID.test(authorId)||!env.DB_POSTS)return bad("Market News integration is not configured",503);
+ const timestamp=String(request.headers.get("x-kuro-market-timestamp")||"");
+ const timestampMs=Number(timestamp);
+ if(!/^\\d{13}$/.test(timestamp)||!Number.isFinite(timestampMs)||Math.abs(Date.now()-timestampMs)>5*60*1000)return bad("Expired request",401);
+ const raw=await request.text();
+ if(new TextEncoder().encode(raw).byteLength>12000)return bad("Request too large",413);
+ const expected=await hmacSha256Hex(secret,timestamp+"\\n"+raw);
+ const supplied=String(request.headers.get("x-kuro-market-signature")||"");
+ if(!safeHexEqual(expected,supplied.toLowerCase()))return bad("Invalid signature",401);
+ let article;
+ try{article=JSON.parse(raw)}catch{return bad("Invalid JSON",400)}
+ const articleId=String(article?.articleId||"").trim().slice(0,80);
+ const title=String(article?.title||"").trim().slice(0,100);
+ const summary=String(article?.summary||"").trim().slice(0,320);
+ const articleBody=String(article?.body||"").trim().slice(0,5000);
+ const category=String(article?.category||"経済分析").trim().slice(0,30);
+ const publishedAt=String(article?.publishedAt||"");
+ if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
+ const db=env.DB_POSTS,ts=now(),postId=id();
+ const text="【"+category+"】 "+title+"\\n\\n"+summary+"\\n\\n"+articleBody+"\\n\\n---\\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
+ const payload=JSON.stringify({marketNewsArticleId:articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news"});
+ await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_deliveries(article_id TEXT PRIMARY KEY,post_id TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL)"));
+ await db.batch([
+  stmt(db,"INSERT OR IGNORE INTO market_news_deliveries(article_id,post_id,created_at) VALUES(?,?,?)",articleId,postId,ts),
+  stmt(db,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) SELECT ?,?,NULL,NULL,?,'[]',?,?,? WHERE changes()>0",postId,authorId,text,payload,ts,ts)
+ ]);
+ const delivery=await first(stmt(db,"SELECT post_id FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId));
+ if(!delivery?.post_id)return bad("Unable to persist Market News post",503);
+ return json({ok:true,duplicate:String(delivery.post_id)!==postId,articleId,postId:String(delivery.post_id)});
+}
+
 async function route(request,env,u){
  const url=new URL(request.url),p=url.pathname.replace(/^\/api/,"").replace(/\/$/,"")||"/",m=request.method;
  if(p==="/health")return json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"});
@@ -648,12 +685,12 @@ async function route(request,env,u){
    const quotedRow=quoteById.get(String(row.quote_post_id||""))||null;
    const quotedPerson=quotedRow&&profiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
     const quotedMedia=quotedRow?readPostMedia(quotedRow.media_json):[];
-    const quotedPost=quotedRow?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
+    const quotedPost=quotedRow?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",isOfficial:!!quotedProfile?.isOfficial,text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
    const reactions=await first(stmt(env.DB_LIKES,"SELECT COUNT(*) AS n FROM post_reactions WHERE post_id=? AND reaction='like'",row.id));
    const saved=!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_bookmarks WHERE user_id=? AND post_id=?",u.id,row.id));
    const replyCount=await first(stmt(env.DB_POSTS,"SELECT COUNT(*) AS n FROM posts WHERE parent_id=?",row.id));
     const media=readPostMedia(row.media_json);
-    items.push({id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,media,img:media[0]?.url||"",ts:row.created_at,likes:reactions?.n||0,reposts:0,liked:!!await first(stmt(env.DB_LIKES,"SELECT 1 FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,row.id)),reposted:!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_reposts WHERE user_id=? AND post_id=?",u.id,row.id)),saved,mine:row.author_id===u.id,replies:Number(replyCount?.n||0),quoteCount:quoteCountById.get(String(row.id))||0,quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost});
+    items.push({id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",isOfficial:!!authorProfile?.isOfficial,text:row.body,media,img:media[0]?.url||"",ts:row.created_at,likes:reactions?.n||0,reposts:0,liked:!!await first(stmt(env.DB_LIKES,"SELECT 1 FROM post_reactions WHERE user_id=? AND post_id=? AND reaction='like'",u.id,row.id)),reposted:!!await first(stmt(env.DB_POSTS,"SELECT 1 FROM post_reposts WHERE user_id=? AND post_id=?",u.id,row.id)),saved,mine:row.author_id===u.id,replies:Number(replyCount?.n||0),quoteCount:quoteCountById.get(String(row.id))||0,quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost});
   }
   return json({items,next});
  }
@@ -680,7 +717,7 @@ async function route(request,env,u){
   if(quotedRow){
    const quotedProfiles=await getSupabaseProfiles(env,u._accessToken,[quotedRow.author_id]),quotedPerson=quotedProfiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
     const quotedMedia=readPostMedia(quotedRow.media_json);
-    quotedPost={id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at};
+    quotedPost={id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",isOfficial:!!quotedProfile?.isOfficial,text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at};
    await notify(env,quotedRow.author_id,u.id,"quote",u.name+"さんがあなたの投稿を引用しました",{postId,quotedPostId:quotePostId,handle:u.handle});
   }
   return json({id:postId,uid:u.id,name:u.name,handle:u.handle,avatar:u.avatar,text,media,img:media[0]?.url||"",ts,likes:0,reposts:0,liked:false,reposted:false,mine:true,quotePostId:quotePostId||null,quoteCount:0,quotedPost},201);
@@ -699,12 +736,12 @@ async function route(request,env,u){
   const author=profiles.get(String(row.author_id)),authorProfile=author?profileFromRow(author):null;
   const quotedPerson=quoteVisible&&profiles.get(String(quotedRow.author_id)),quotedProfile=quotedPerson?profileFromRow(quotedPerson):null;
   const quotedMedia=quoteVisible?readPostMedia(quotedRow.media_json):[];
-  const quotedPost=quoteVisible?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
+  const quotedPost=quoteVisible?{id:quotedRow.id,uid:quotedRow.author_id,name:quotedProfile?.name||(quotedRow.author_id===u.id?u.name:"ユーザー"),handle:quotedProfile?.handle||"",avatar:quotedProfile?.avatar||"",isOfficial:!!quotedProfile?.isOfficial,text:quotedRow.body,media:quotedMedia,img:quotedMedia[0]?.url||"",ts:quotedRow.created_at}:null;
   const quoteCount=await first(stmt(env.DB_POSTS,"SELECT COUNT(*) AS n FROM posts WHERE quote_post_id=?",row.id));
   const mapReply=item=>{const person=profiles.get(String(item.author_id));const authorData=person?profileFromRow(person):null;const media=readPostMedia(item.media_json);return{id:item.id,postId:item.parent_id||item.post_id,parent:item.parent_id||null,uid:item.author_id,name:authorData?.name||(item.author_id===u.id?u.name:"ユーザー"),handle:authorData?.handle||"",avatar:authorData?.avatar||"",bio:authorData?.bio||"",text:item.body,media,img:media[0]?.url||"",ts:item.created_at,mine:item.author_id===u.id,replies:0};};
   const replies=[...childPosts.map(mapReply),...legacyComments.map(mapReply)].sort((a,b)=>String(a.ts).localeCompare(String(b.ts))).slice(0,100);
   return json({
-   post:{id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",text:row.body,media:readPostMedia(row.media_json),img:readPostMedia(row.media_json)[0]?.url||"",ts:row.created_at,mine:row.author_id===u.id,quoteCount:Number(quoteCount?.n||0),quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost},
+   post:{id:row.id,uid:row.author_id,name:authorProfile?.name||(row.author_id===u.id?u.name:"ユーザー"),handle:authorProfile?.handle||"",avatar:authorProfile?.avatar||"",bio:authorProfile?.bio||"",isOfficial:!!authorProfile?.isOfficial,text:row.body,media:readPostMedia(row.media_json),img:readPostMedia(row.media_json)[0]?.url||"",ts:row.created_at,mine:row.author_id===u.id,quoteCount:Number(quoteCount?.n||0),quotedPost,quoteUnavailable:!!row.quote_post_id&&!quotedPost},
    replies
   });
  }
@@ -2086,6 +2123,7 @@ export default {async fetch(request,env){
   if(url.pathname==="/api/supabase-proxy"||url.pathname.startsWith("/api/supabase-proxy/"))return cors(await handleSupabaseProxy(request,env),request,env);
   if(url.pathname==="/api/auth-gate")return cors(await handleAuthGate(request,env),request,env);
   if(url.pathname==="/api/health")return cors(json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"}),request,env);
+  if(url.pathname==="/api/internal/market-news")return cors(await handleInternalMarketNews(request,env),request,env);
   if(url.pathname==="/api/notifications/read-sync")return cors(await handleKuroLabReadSync(request,env),request,env);
   if(url.pathname==="/api/admin/user-social-stats")return cors(await handleKuroAdminUserSocialStats(request,env),request,env);
   const publicProfileMatch=url.pathname.match(/^\/api\/public\/users\/([^/]+)$/);
