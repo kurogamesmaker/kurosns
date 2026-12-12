@@ -597,13 +597,7 @@ async function handleInternalMarketNews(request,env){
  if(!safeHexEqual(expected,supplied.toLowerCase()))return bad("Invalid signature",401);
  let article;
  try{article=JSON.parse(raw)}catch{return bad("Invalid JSON",400)}
- const articleId=String(article?.articleId||"").trim().slice(0,80);
- const title=String(article?.title||"").trim().slice(0,100);
- const summary=String(article?.summary||"").trim().slice(0,320);
- const articleBody=String(article?.body||"").trim().slice(0,5000);
- const category=String(article?.category||"経済分析").trim().slice(0,30);
- const publishedAt=String(article?.publishedAt||"");
- if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
+
 
  if(article?.action==="get_profile"||article?.action==="update_profile"){
   const serviceKey=String(env.SUPABASE_SERVICE_ROLE_KEY||"");
@@ -629,6 +623,13 @@ async function handleInternalMarketNews(request,env){
   return json({ok:true,profile:rows[0]});
  }
 
+ const articleId=String(article?.articleId||"").trim().slice(0,80);
+ const title=String(article?.title||"").trim().slice(0,100);
+ const summary=String(article?.summary||"").trim().slice(0,320);
+ const articleBody=String(article?.body||"").trim().slice(0,5000);
+ const category=String(article?.category||"経済分析").trim().slice(0,30);
+ const publishedAt=String(article?.publishedAt||"");
+ if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
  const db=env.DB_POSTS,ts=now(),postId=id();
  const text="【"+category+"】 "+title+"\n\n"+summary+"\n\n"+articleBody+"\n\n---\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
  const payload=JSON.stringify({marketNewsArticleId:articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news"});
