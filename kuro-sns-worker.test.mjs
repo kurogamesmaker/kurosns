@@ -1930,14 +1930,14 @@ class FakeMarketNewsD1 {
 }
 async function marketNewsSignature(secret,timestamp,raw){
  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
- const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(timestamp+"\n"+raw)));
+ const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode("kuro-market-news:v1\n"+timestamp+"\n"+raw)));
  return Array.from(signature,byte=>byte.toString(16).padStart(2,"0")).join("");
 }
 test("internal Market News route requires a valid signed server request",async()=>{
  const db=new FakeMarketNewsD1(),timestamp=String(Date.now()),raw=JSON.stringify({articleId:"news-1",title:"市場速報",summary:"要約",body:"本文",publishedAt:new Date().toISOString()});
  const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
   method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":"0".repeat(64)},body:raw
- }),{KURO_MARKET_NEWS_SECRET:"test-market-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+ }),{KURO_SNS_NOTIFICATION_SECRET:"test-market-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
  assert.equal(response.status,401);
  assert.equal(db.posts.size,0);
 });
