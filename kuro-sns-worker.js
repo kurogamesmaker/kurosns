@@ -645,6 +645,7 @@ async function handleInternalMarketNews(request,env){
 
 async function route(request,env,u){
  const url=new URL(request.url),p=url.pathname.replace(/^\/api/,"").replace(/\/$/,"")||"/",m=request.method;
+ if(p==="/internal/market-news")return handleInternalMarketNews(request,env);
  if(p==="/health")return json({app:"kuro-sns",status:"ok",backend:"cloudflare-d1",auth:"supabase"});
  if(p==="/stickers"&&m==="GET"){
   const response=await fetch("https://kurolab.cc.cd/api/kuro-economy/public-stickers",{headers:{accept:"application/json"}});
