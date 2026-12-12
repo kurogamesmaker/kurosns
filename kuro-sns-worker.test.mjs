@@ -2000,3 +2000,45 @@ test("internal Market News route creates one normal timeline post per published 
  assert.equal(saved.author_id,USER_ID);
  assert.match(saved.body,/KUROテクノロジー新製品/);
 });
+
+
+test("Market News sends personal DMs from the canonical Supabase follows table",async t=>{
+ const secret="market-news-follow-test-secret",timestamp=String(Date.now());
+ const article={
+  articleId:"news-dm-follow-test",title:"個人DM配信テスト",summary:"要約",body:"配信先の確認",
+  category:"テスト",publishedAt:new Date().toISOString(),postEnabled:false,chatEnabled:true
+ };
+ const raw=JSON.stringify(article),signature=await marketNewsSignature(secret,timestamp,raw);
+ const originalFetch=globalThis.fetch,calls=[];
+ globalThis.fetch=async(input,init={})=>{
+  const url=new URL(typeof input==="string"?input:input.url);
+  calls.push({url,init});
+  if(url.pathname==="/rest/v1/follows")return jsonResponse([{follower_id:PEER_ID}]);
+  throw new Error("Unexpected Market News test request: "+url.pathname);
+ };
+ t.after(()=>{globalThis.fetch=originalFetch});
+ const postsDb=new FakeD1({
+  firstValue:(sql,args)=>sql.includes("INSERT OR IGNORE INTO market_news_chat_deliveries")?{message_id:args[4]}:null
+ });
+ const dmDb=new FakeD1({firstValue:sql=>sql.includes("JOIN direct_participants b")?null:null});
+ const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
+  method:"POST",
+  headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":signature},
+  body:raw
+ }),{
+  SUPABASE_URL,SUPABASE_ANON_KEY,DB_POSTS:postsDb,DB_DM:dmDb,DB_GROUP:new FakeD1(),
+  DB_SOCIAL:new FakeD1(),KURO_MARKET_NEWS_SECRET:secret,KURO_MARKET_NEWS_USER_ID:USER_ID
+ });
+ assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.chatDelivered,1);
+ assert.equal(result.chatFailed,0);
+ const followsCall=calls.find(call=>call.url.pathname==="/rest/v1/follows");
+ assert.ok(followsCall);
+ assert.equal(followsCall.url.searchParams.get("select"),"follower_id");
+ assert.equal(followsCall.url.searchParams.get("following_id"),"eq."+USER_ID);
+ assert.equal(followsCall.init.headers.authorization,"Bearer "+SUPABASE_ANON_KEY);
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_conversations(")));
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_participants(")));
+ assert.ok(dmDb.calls.some(call=>call.sql.includes("INSERT INTO direct_messages(")));
+});
