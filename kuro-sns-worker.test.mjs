@@ -1935,11 +1935,15 @@ async function marketNewsSignature(secret,timestamp,raw){
 }
 test("internal Market News route requires a valid signed server request",async()=>{
  const db=new FakeMarketNewsD1(),timestamp=String(Date.now()),raw=JSON.stringify({articleId:"news-1",title:"市場速報",summary:"要約",body:"本文",publishedAt:new Date().toISOString()});
- const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
-  method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":"0".repeat(64)},body:raw
- }),{KURO_SNS_NOTIFICATION_SECRET:"test-market-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
- assert.equal(response.status,401);
- assert.equal(db.posts.size,0);
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async()=>new Response(JSON.stringify({ok:false}),{status:401,headers:{"content-type":"application/json"}});
+ try{
+  const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
+   method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":"0".repeat(64)},body:raw
+  }),{KURO_SNS_NOTIFICATION_SECRET:"test-market-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+  assert.equal(response.status,401);
+  assert.equal(db.posts.size,0);
+ }finally{globalThis.fetch=originalFetch;}
 });
 test("internal Market News route accepts the dedicated Market News bridge secret",async()=>{
  const db=new FakeMarketNewsD1(),secret="dedicated-market-secret",timestamp=String(Date.now()),article={articleId:"news-dedicated-secret",title:"KURO Market News",summary:"要約",body:"記事本文",publishedAt:new Date().toISOString()};
@@ -1950,6 +1954,29 @@ test("internal Market News route accepts the dedicated Market News bridge secret
  assert.equal(response.status,200);
  assert.equal((await response.json()).ok,true);
  assert.equal(db.posts.size,1);
+});
+test("internal Market News route verifies with the Market bridge when local secrets differ",async()=>{
+ const db=new FakeMarketNewsD1(),secret="market-side-secret",timestamp=String(Date.now()),article={articleId:"news-market-bridge",title:"KURO Market News",summary:"要約",body:"記事本文",publishedAt:new Date().toISOString()};
+ const raw=JSON.stringify(article),signature=await marketNewsSignature(secret,timestamp,raw),originalFetch=globalThis.fetch;
+ let verified=false;
+ globalThis.fetch=async(input,init)=>{
+  assert.equal(String(input),"https://kurolab.cc.cd/api/kuro-market/internal/verify-market-news");
+  assert.equal(init.method,"POST");
+  assert.equal(init.body,raw);
+  assert.equal(init.headers["x-kuro-market-timestamp"],timestamp);
+  assert.equal(init.headers["x-kuro-market-signature"],signature);
+  verified=true;
+  return new Response(JSON.stringify({ok:true}),{status:200,headers:{"content-type":"application/json"}});
+ };
+ try{
+  const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
+   method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":signature},body:raw
+  }),{KURO_SNS_NOTIFICATION_SECRET:"different-notification-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).ok,true);
+  assert.equal(verified,true);
+  assert.equal(db.posts.size,1);
+ }finally{globalThis.fetch=originalFetch;}
 });
 test("internal Market News route creates one normal timeline post per published article",async()=>{
  const db=new FakeMarketNewsD1(),secret="test-market-secret",article={articleId:"news-unique-1",title:"KUROテクノロジー新製品",summary:"新製品の概要です。",body:"市場データに基づく記事本文です。",category:"企業動向",importance:"normal",publishedAt:new Date().toISOString()};
