@@ -206,11 +206,25 @@ async function supabaseRest(env,token,resource,options={}){
  if(response.status===204)return null;
  return await parse(response);
 }
+async function applyOfficialProfileOverride(env,rows){
+ const list=Array.isArray(rows)?rows:[];
+ const officialId=String(env.KURO_MARKET_NEWS_USER_ID||"");
+ if(!PROFILE_UUID.test(officialId)||!list.some(row=>String(row?.id)===officialId)||!env.DB_POSTS)return list;
+ try{
+  await run(stmt(env.DB_POSTS,"CREATE TABLE IF NOT EXISTS market_news_account_settings(account_id TEXT PRIMARY KEY,display_name TEXT NOT NULL,bio TEXT NOT NULL,avatar_url TEXT NOT NULL DEFAULT '',website TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL)"));
+  const settings=await first(stmt(env.DB_POSTS,"SELECT display_name,bio,avatar_url,website FROM market_news_account_settings WHERE account_id=? LIMIT 1",officialId));
+  if(settings)for(const row of list)if(String(row?.id)===officialId){
+   row.display_name=settings.display_name;row.bio=settings.bio;row.avatar_url=settings.avatar_url||null;row.website=settings.website||null;
+  }
+ }catch(error){console.warn("[kuro-sns-worker] official profile override unavailable",String(error?.message||error).slice(0,120));}
+ return list;
+}
 async function getSupabaseProfile(env,token,userId){
  if(!PROFILE_UUID.test(String(userId||"")))return null;
  const query=new URLSearchParams({select:PROFILE_COLUMNS,id:"eq."+userId,limit:"1"});
  const rows=await supabaseRest(env,token,"profiles?"+query.toString());
- return Array.isArray(rows)?rows[0]||null:null;
+ const list=await applyOfficialProfileOverride(env,Array.isArray(rows)?rows:[]);
+ return list[0]||null;
 }
 async function getSupabaseProfiles(env,token,userIds){
  const ids=[...new Set((userIds||[]).map(String).filter(value=>PROFILE_UUID.test(value)))];
@@ -219,7 +233,8 @@ async function getSupabaseProfiles(env,token,userIds){
   const chunk=ids.slice(index,index+100);
   const query=new URLSearchParams({select:PROFILE_COLUMNS,id:"in.("+chunk.join(",")+")"});
   const rows=await supabaseRest(env,token,"profiles?"+query.toString());
-  for(const row of Array.isArray(rows)?rows:[])profiles.set(String(row.id),row);
+  const overridden=await applyOfficialProfileOverride(env,Array.isArray(rows)?rows:[]);
+  for(const row of overridden)profiles.set(String(row.id),row);
  }
  return profiles;
 }
@@ -228,7 +243,8 @@ async function getSupabaseProfileByUsername(env,token,username){
  if(!/^[A-Za-z0-9_]{3,24}$/.test(value))return null;
  const query=new URLSearchParams({select:PROFILE_COLUMNS,username:"ilike."+value,limit:"1"});
  const rows=await supabaseRest(env,token,"profiles?"+query.toString());
- return Array.isArray(rows)?rows[0]||null:null;
+ const overridden=await applyOfficialProfileOverride(env,Array.isArray(rows)?rows:[]);
+ return overridden[0]||null;
 }
 async function getSupabaseFollowingIds(env,token,userId){
  const query=new URLSearchParams({select:"following_id",follower_id:"eq."+String(userId||"")});
@@ -600,15 +616,11 @@ async function handleInternalMarketNews(request,env){
 
 
  if(article?.action==="get_profile"||article?.action==="update_profile"){
-  const serviceKey=String(env.SUPABASE_SERVICE_ROLE_KEY||"");
-  if(!serviceKey)return bad("Official account profile editing is not configured",503);
-  const headers={apikey:serviceKey,Authorization:"Bearer "+serviceKey,"Content-Type":"application/json",Accept:"application/json"};
-  const profileUrl=String(env.SUPABASE_URL||"https://cprvpphlfpmiegjiutjn.supabase.co")+"/rest/v1/profiles?id=eq."+encodeURIComponent(authorId)+"&select=id,username,display_name,bio,avatar_url,website";
+  await run(stmt(env.DB_POSTS,"CREATE TABLE IF NOT EXISTS market_news_account_settings(account_id TEXT PRIMARY KEY,display_name TEXT NOT NULL,bio TEXT NOT NULL,avatar_url TEXT NOT NULL DEFAULT '',website TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL)"));
+  await run(stmt(env.DB_POSTS,"INSERT OR IGNORE INTO market_news_account_settings(account_id,display_name,bio,avatar_url,website,updated_at) VALUES(?,?,?,?,?,?)",authorId,"KURO MARKET NEWS","KURO MARKETの公式ニュースアカウントです。公開されたMarket Newsを自動配信します。","","https://kurolab.cc.cd/market/news",now()));
   if(article.action==="get_profile"){
-   const response=await fetch(profileUrl,{headers});
-   const rows=await response.json().catch(()=>[]);
-   if(!response.ok||!Array.isArray(rows)||!rows[0])return bad("Official account profile could not be loaded",502);
-   return json({ok:true,profile:rows[0]});
+   const profile=await first(stmt(env.DB_POSTS,"SELECT account_id AS id,display_name,bio,avatar_url,website FROM market_news_account_settings WHERE account_id=? LIMIT 1",authorId));
+   return json({ok:true,profile:{...profile,username:"kuro_market_news"}});
   }
   const displayName=String(article.displayName||"").trim().slice(0,40);
   const bio=String(article.bio||"").trim().slice(0,300);
@@ -617,10 +629,8 @@ async function handleInternalMarketNews(request,env){
   if(!displayName)return bad("Display name is required",400);
   if(avatarUrl&&!/^https:\/\//i.test(avatarUrl))return bad("Avatar URL must use HTTPS",400);
   if(website&&!/^https:\/\//i.test(website))return bad("Website URL must use HTTPS",400);
-  const response=await fetch(profileUrl,{method:"PATCH",headers:{...headers,Prefer:"return=representation"},body:JSON.stringify({display_name:displayName,bio,avatar_url:avatarUrl||null,website:website||null,updated_at:new Date().toISOString()})});
-  const rows=await response.json().catch(()=>[]);
-  if(!response.ok||!Array.isArray(rows)||!rows[0])return bad("Official account profile could not be saved",502);
-  return json({ok:true,profile:rows[0]});
+  await run(stmt(env.DB_POSTS,"UPDATE market_news_account_settings SET display_name=?,bio=?,avatar_url=?,website=?,updated_at=? WHERE account_id=?",displayName,bio,avatarUrl,website,now(),authorId));
+  return json({ok:true,profile:{id:authorId,username:"kuro_market_news",display_name:displayName,bio,avatar_url:avatarUrl||null,website:website||null}});
  }
 
  const articleId=String(article?.articleId||"").trim().slice(0,80);
