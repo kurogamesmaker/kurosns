@@ -695,7 +695,7 @@ async function handleInternalMarketNews(request,env){
  const messageText=("【"+category+"】 "+title+"\\n\\n"+summary+"\\n\\n"+articleBody+"\\n\\n---\\nKURO MARKETで読む：https://kurolab.cc.cd/market/news").slice(0,5000);
  const marketNews={articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news",url:"https://kurolab.cc.cd/market/news"};
  await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_account_settings(account_id TEXT PRIMARY KEY,display_name TEXT NOT NULL,bio TEXT NOT NULL,avatar_url TEXT NOT NULL DEFAULT '',website TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL)"));
- const account=await first(stmt(db,"SELECT display_name,avatar_url FROM market_news_account_settings WHERE account_id=? LIMIT 1",authorId));
+ let account=null;try{account=await first(stmt(db,"SELECT display_name,avatar_url FROM market_news_account_settings WHERE account_id=? LIMIT 1",authorId));}catch(error){console.warn("[KURO MARKET NEWS] account display settings unavailable; using defaults",String(error?.message||error).slice(0,120));}
  const sender={id:authorId,name:String(account?.display_name||"KURO MARKET NEWS"),handle:"kuro_market_news",avatar:String(account?.avatar_url||"")};
 
  if(postEnabled){
