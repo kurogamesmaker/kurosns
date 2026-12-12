@@ -602,7 +602,7 @@ async function handleInternalMarketNews(request,env){
  if(request.method!=="POST")return bad("Method not allowed",405);
  const secrets=[...new Set([String(env.KURO_MARKET_NEWS_SECRET||""),String(env.KURO_SNS_NOTIFICATION_SECRET||"")].filter(Boolean))];
  const authorId=String(env.KURO_MARKET_NEWS_USER_ID||"");
- if(!secrets.length||!PROFILE_UUID.test(authorId)||!env.DB_POSTS)return bad("Market News integration is not configured",503);
+ if(!PROFILE_UUID.test(authorId)||!env.DB_POSTS)return bad("Market News integration is not configured",503);
  const timestamp=String(request.headers.get("x-kuro-market-timestamp")||"");
  const timestampMs=Number(timestamp);
  if(!/^\d{13}$/.test(timestamp)||!Number.isFinite(timestampMs)||Math.abs(Date.now()-timestampMs)>5*60*1000)return bad("Expired request",401);
@@ -610,7 +610,21 @@ async function handleInternalMarketNews(request,env){
  if(new TextEncoder().encode(raw).byteLength>12000)return bad("Request too large",413);
  const supplied=String(request.headers.get("x-kuro-market-signature")||"").toLowerCase();
  const validSignatures=await Promise.all(secrets.map(secret=>hmacSha256Hex(secret,"kuro-market-news:v1\n"+timestamp+"\n"+raw)));
- if(!validSignatures.some(expected=>safeHexEqual(expected,supplied)))return bad("Invalid Market News signature",401);
+ if(!validSignatures.some(expected=>safeHexEqual(expected,supplied))){
+  let verificationResponse;
+  try{
+   verificationResponse=await fetch("https://kurolab.cc.cd/api/kuro-market/internal/verify-market-news",{
+    method:"POST",
+    headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":supplied},
+    body:raw,
+    signal:AbortSignal.timeout(5000)
+   });
+  }catch{return bad("Market News署名検証サービスに接続できません",503);}
+  const verification=await parse(verificationResponse);
+  if(!verificationResponse.ok||verification?.ok!==true){
+   return bad(verificationResponse.status===401?"Invalid Market News signature":"Market News署名検証サービスが利用できません",verificationResponse.status===401?401:503);
+  }
+ }
  let article;
  try{article=JSON.parse(raw)}catch{return bad("Invalid JSON",400)}
 
