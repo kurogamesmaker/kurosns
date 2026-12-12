@@ -1097,7 +1097,7 @@ html.dark img{filter:invert(1) hue-rotate(180deg)}
 </div>
 <div class="modal" id="dlg" hidden><div id="dbox"></div></div>
 <div class="modal" id="ask" hidden><div><h2 id="atitle"></h2><input id="ainput" maxlength="40"><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn ghost" id="acancel">キャンセル</button><button type="button" class="btn" id="aok">OK</button></div></div></div>
-<input type="file" id="file" accept="image/*" hidden>
+<input type="file" id="file" accept="image/jpeg,.jpg,.jpeg,image/png,.png,image/webp,.webp,image/*" hidden>
 <input type="file" id="video-file" accept="video/mp4,video/webm,video/quicktime" hidden>
 <div class="modal" id="lb" hidden style="cursor:zoom-out"><img id="lbi" alt="" style="max-width:92vw;max-height:92vh;border-radius:12px"></div>
 <div class="modal story-modal" id="storyviewer" hidden>
@@ -2066,18 +2066,24 @@ const RemoteAPI={
   },
   uploadAvatar:async file=>{
     if(!supabaseAuth)throw new Error('Supabaseに接続できません');
-    const mime=String(file&&file.type||'').toLowerCase();
-    const extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
-    const extension=extensions[mime];
-    if(!extension)throw new Error('アイコン画像はJPEG・PNG・WebPに対応しています');
+    const mime=String(file&&file.type||'').trim().toLowerCase();
+    const fileName=String(file&&file.name||'').trim().toLowerCase();
+    const nameExtension=(fileName.match(/\.([a-z0-9]+)$/)||[])[1]||'';
+    const mimeAliases={'image/pjpeg':'image/jpeg','image/jpg':'image/jpeg'};
+    const normalizedMime=mimeAliases[mime]||mime;
+    const extensionByMime={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+    const extensionByName={jpg:'jpg',jpeg:'jpg',png:'png',webp:'webp'};
+    const extension=extensionByMime[normalizedMime]||extensionByName[nameExtension];
+    if(!extension)throw new Error('アイコン画像はJPEG（JPG/JPEG）・PNG・WebPに対応しています');
     if(!file.size||file.size>5*1024*1024)throw new Error('アイコン画像は5MB以下にしてください');
+    const contentType=extension==='jpg'?'image/jpeg':'image/'+extension;
     const {data:authData,error:authError}=await supabaseAuth.auth.getUser();
     if(authError)throw authError;
     const user=authData&&authData.user;
     if(!user||!user.id)throw new Error('ログインセッションを確認できません');
     const path=String(user.id)+'/avatar-'+crypto.randomUUID()+'.'+extension;
     const {data:uploaded,error}=await supabaseAuth.storage.from('avatars').upload(path,file,{
-      cacheControl:'3600',contentType:mime,upsert:false
+      cacheControl:'3600',contentType,upsert:false
     });
     if(error)throw error;
     const {data:publicAsset}=supabaseAuth.storage.from('avatars').getPublicUrl(uploaded.path);
