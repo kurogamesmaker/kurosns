@@ -584,7 +584,7 @@ async function ensureOfficialCommunity(env,token,userId){
 
 async function handleInternalMarketNews(request,env){
  if(request.method!=="POST")return bad("Method not allowed",405);
- const secret=String(env.KURO_MARKET_NEWS_SECRET||"");
+ const secret=String(env.KURO_SNS_NOTIFICATION_SECRET||"");
  const authorId=String(env.KURO_MARKET_NEWS_USER_ID||"");
  if(!secret||!PROFILE_UUID.test(authorId)||!env.DB_POSTS)return bad("Market News integration is not configured",503);
  const timestamp=String(request.headers.get("x-kuro-market-timestamp")||"");
@@ -592,7 +592,7 @@ async function handleInternalMarketNews(request,env){
  if(!/^\d{13}$/.test(timestamp)||!Number.isFinite(timestampMs)||Math.abs(Date.now()-timestampMs)>5*60*1000)return bad("Expired request",401);
  const raw=await request.text();
  if(new TextEncoder().encode(raw).byteLength>12000)return bad("Request too large",413);
- const expected=await hmacSha256Hex(secret,timestamp+"\n"+raw);
+ const expected=await hmacSha256Hex(secret,"kuro-market-news:v1\n"+timestamp+"\n"+raw);
  const supplied=String(request.headers.get("x-kuro-market-signature")||"");
  if(!safeHexEqual(expected,supplied.toLowerCase()))return bad("Invalid signature",401);
  let article;
