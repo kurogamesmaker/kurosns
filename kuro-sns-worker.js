@@ -589,10 +589,10 @@ async function handleInternalMarketNews(request,env){
  if(!secret||!PROFILE_UUID.test(authorId)||!env.DB_POSTS)return bad("Market News integration is not configured",503);
  const timestamp=String(request.headers.get("x-kuro-market-timestamp")||"");
  const timestampMs=Number(timestamp);
- if(!/^\\d{13}$/.test(timestamp)||!Number.isFinite(timestampMs)||Math.abs(Date.now()-timestampMs)>5*60*1000)return bad("Expired request",401);
+ if(!/^\d{13}$/.test(timestamp)||!Number.isFinite(timestampMs)||Math.abs(Date.now()-timestampMs)>5*60*1000)return bad("Expired request",401);
  const raw=await request.text();
  if(new TextEncoder().encode(raw).byteLength>12000)return bad("Request too large",413);
- const expected=await hmacSha256Hex(secret,timestamp+"\\n"+raw);
+ const expected=await hmacSha256Hex(secret,timestamp+"\n"+raw);
  const supplied=String(request.headers.get("x-kuro-market-signature")||"");
  if(!safeHexEqual(expected,supplied.toLowerCase()))return bad("Invalid signature",401);
  let article;
@@ -605,7 +605,7 @@ async function handleInternalMarketNews(request,env){
  const publishedAt=String(article?.publishedAt||"");
  if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
  const db=env.DB_POSTS,ts=now(),postId=id();
- const text="【"+category+"】 "+title+"\\n\\n"+summary+"\\n\\n"+articleBody+"\\n\\n---\\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
+ const text="【"+category+"】 "+title+"\n\n"+summary+"\n\n"+articleBody+"\n\n---\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
  const payload=JSON.stringify({marketNewsArticleId:articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news"});
  await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_deliveries(article_id TEXT PRIMARY KEY,post_id TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL)"));
  await db.batch([
