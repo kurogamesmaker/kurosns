@@ -1889,3 +1889,77 @@ test("KURO SNS frontend exposes server hashtag search and quote post UI",()=>{
  assert.ok(html.includes("renderQuotedPost(p.quotedPost,p.quoteUnavailable)"));
  assert.ok(html.includes("['quote','引用']"));
 });
+
+
+class FakeMarketNewsD1 {
+ constructor(){this.deliveries=new Map();this.posts=new Map();this.lastChanges=0;}
+ prepare(sql){
+  const owner=this;
+  return {bind(...args){return{
+   run:async()=>owner.execute(sql,args),
+   first:async()=>owner.readFirst(sql,args),
+   all:async()=>({results:[]})
+  }}};
+ }
+ async execute(sql,args){
+  if(sql.startsWith("CREATE TABLE")){this.lastChanges=0;return{success:true,meta:{changes:0}};}
+  if(sql.includes("INSERT OR IGNORE INTO market_news_deliveries")){
+   const [articleId,postId,createdAt]=args;
+   const changed=this.deliveries.has(articleId)?0:1;
+   if(changed)this.deliveries.set(articleId,{post_id:postId,created_at:createdAt});
+   this.lastChanges=changed;
+   return{success:true,meta:{changes:changed}};
+  }
+  if(sql.includes("INSERT INTO posts(")&&sql.includes("WHERE changes()>0")){
+   const changed=this.lastChanges>0?1:0;
+   if(changed)this.posts.set(args[0],{id:args[0],author_id:args[1],body:args[2],payload:args[3]});
+   this.lastChanges=changed;
+   return{success:true,meta:{changes:changed}};
+  }
+  throw new Error("Unexpected Market News D1 query: "+sql);
+ }
+ async readFirst(sql,args){
+  if(sql.includes("FROM market_news_deliveries"))return this.deliveries.get(args[0])||null;
+  throw new Error("Unexpected Market News D1 read: "+sql);
+ }
+ async batch(statements){
+  const results=[];
+  for(const statement of statements)results.push(await statement.run());
+  return results;
+ }
+}
+async function marketNewsSignature(secret,timestamp,raw){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(timestamp+"\n"+raw)));
+ return Array.from(signature,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+test("internal Market News route requires a valid signed server request",async()=>{
+ const db=new FakeMarketNewsD1(),timestamp=String(Date.now()),raw=JSON.stringify({articleId:"news-1",title:"市場速報",summary:"要約",body:"本文",publishedAt:new Date().toISOString()});
+ const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
+  method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":"0".repeat(64)},body:raw
+ }),{KURO_MARKET_NEWS_SECRET:"test-market-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+ assert.equal(response.status,401);
+ assert.equal(db.posts.size,0);
+});
+test("internal Market News route creates one normal timeline post per published article",async()=>{
+ const db=new FakeMarketNewsD1(),secret="test-market-secret",article={articleId:"news-unique-1",title:"KUROテクノロジー新製品",summary:"新製品の概要です。",body:"市場データに基づく記事本文です。",category:"企業動向",importance:"normal",publishedAt:new Date().toISOString()};
+ async function publish(){
+  const raw=JSON.stringify(article),timestamp=String(Date.now()),signature=await marketNewsSignature(secret,timestamp,raw);
+  return worker.fetch(new Request("https://example.test/api/internal/market-news",{
+   method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":signature},body:raw
+  }),{KURO_MARKET_NEWS_SECRET:secret,KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+ }
+ const firstResponse=await publish(),firstBody=await firstResponse.json();
+ assert.equal(firstResponse.status,200);
+ assert.equal(firstBody.ok,true);
+ assert.equal(firstBody.duplicate,false);
+ assert.equal(db.posts.size,1);
+ const secondResponse=await publish(),secondBody=await secondResponse.json();
+ assert.equal(secondResponse.status,200);
+ assert.equal(secondBody.duplicate,true);
+ assert.equal(secondBody.postId,firstBody.postId);
+ assert.equal(db.posts.size,1);
+ const saved=[...db.posts.values()][0];
+ assert.equal(saved.author_id,USER_ID);
+ assert.match(saved.body,/KUROテクノロジー新製品/);
+});
