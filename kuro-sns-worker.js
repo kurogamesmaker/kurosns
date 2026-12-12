@@ -604,6 +604,31 @@ async function handleInternalMarketNews(request,env){
  const category=String(article?.category||"経済分析").trim().slice(0,30);
  const publishedAt=String(article?.publishedAt||"");
  if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
+
+ if(article?.action==="get_profile"||article?.action==="update_profile"){
+  const serviceKey=String(env.SUPABASE_SERVICE_ROLE_KEY||"");
+  if(!serviceKey)return bad("Official account profile editing is not configured",503);
+  const headers={apikey:serviceKey,Authorization:"Bearer "+serviceKey,"Content-Type":"application/json",Accept:"application/json"};
+  const profileUrl=String(env.SUPABASE_URL||"https://cprvpphlfpmiegjiutjn.supabase.co")+"/rest/v1/profiles?id=eq."+encodeURIComponent(authorId)+"&select=id,username,display_name,bio,avatar_url,website";
+  if(article.action==="get_profile"){
+   const response=await fetch(profileUrl,{headers});
+   const rows=await response.json().catch(()=>[]);
+   if(!response.ok||!Array.isArray(rows)||!rows[0])return bad("Official account profile could not be loaded",502);
+   return json({ok:true,profile:rows[0]});
+  }
+  const displayName=String(article.displayName||"").trim().slice(0,40);
+  const bio=String(article.bio||"").trim().slice(0,300);
+  const avatarUrl=String(article.avatarUrl||"").trim().slice(0,500);
+  const website=String(article.website||"").trim().slice(0,300);
+  if(!displayName)return bad("Display name is required",400);
+  if(avatarUrl&&!/^https:\/\//i.test(avatarUrl))return bad("Avatar URL must use HTTPS",400);
+  if(website&&!/^https:\/\//i.test(website))return bad("Website URL must use HTTPS",400);
+  const response=await fetch(profileUrl,{method:"PATCH",headers:{...headers,Prefer:"return=representation"},body:JSON.stringify({display_name:displayName,bio,avatar_url:avatarUrl||null,website:website||null,updated_at:new Date().toISOString()})});
+  const rows=await response.json().catch(()=>[]);
+  if(!response.ok||!Array.isArray(rows)||!rows[0])return bad("Official account profile could not be saved",502);
+  return json({ok:true,profile:rows[0]});
+ }
+
  const db=env.DB_POSTS,ts=now(),postId=id();
  const text="【"+category+"】 "+title+"\n\n"+summary+"\n\n"+articleBody+"\n\n---\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
  const payload=JSON.stringify({marketNewsArticleId:articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news"});
