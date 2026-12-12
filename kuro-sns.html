@@ -2959,6 +2959,7 @@ function postEl(p,full){
   const top=h('div');top.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
   const nm=h('span','name',p.name);nm.onclick=()=>openUser(p.handle);
   top.append(nm,h('span','meta','@'+p.handle+' · '+ago(p.ts)));
+  if(p.isOfficial){const official=h('span','kuro-market-official','公式');official.title='公式アカウント';official.setAttribute('aria-label','公式アカウント');official.style.cssText='display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:#e8f0ff;color:#2458bd;font-size:10px;font-weight:800;line-height:1.5';top.insertBefore(official,top.lastChild);}
   if(p.editedAt)top.appendChild(h('span','kuro-edited-label','編集済み'));
   if(p.pinned)top.appendChild(h('span','kuro-pinned-label','プロフィール固定'));
   const tools=h('div','post-tools');
