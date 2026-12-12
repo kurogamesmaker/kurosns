@@ -684,7 +684,7 @@ async function handleInternalMarketNews(request,env){
  const articleBody=String(article?.body||"").trim().slice(0,5000);
  const category=String(article?.category||"経済分析").trim().slice(0,30);
  const publishedAt=String(article?.publishedAt||"");
- const postEnabled=article?.postEnabled===true;
+ const postEnabled=article?.postEnabled===undefined?true:article.postEnabled===true;
  const chatEnabled=article?.chatEnabled===true;
  if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
  if(!postEnabled&&!chatEnabled)return json({ok:true,articleId,postId:null,chatDelivered:0,skipped:true});
