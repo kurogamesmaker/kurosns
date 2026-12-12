@@ -1947,7 +1947,7 @@ test("internal Market News route creates one normal timeline post per published 
   const raw=JSON.stringify(article),timestamp=String(Date.now()),signature=await marketNewsSignature(secret,timestamp,raw);
   return worker.fetch(new Request("https://example.test/api/internal/market-news",{
    method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":signature},body:raw
-  }),{KURO_MARKET_NEWS_SECRET:secret,KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+  }),{KURO_SNS_NOTIFICATION_SECRET:secret,KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
  }
  const firstResponse=await publish(),firstBody=await firstResponse.json();
  assert.equal(firstResponse.status,200);
