@@ -647,24 +647,129 @@ async function handleInternalMarketNews(request,env){
   return json({ok:true,profile:{id:authorId,username:"kuro_market_news",display_name:displayName,bio,avatar_url:avatarUrl||null,website:website||null}});
  }
 
+ if(article?.action==="delete_delivery"){
+  const articleId=String(article.articleId||"").trim().slice(0,80);
+  if(!articleId)return bad("Invalid article ID",400);
+  const db=env.DB_POSTS,ts=now();
+  await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_deliveries(article_id TEXT PRIMARY KEY,post_id TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL)"));
+  await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_chat_deliveries(article_id TEXT NOT NULL,target_type TEXT NOT NULL,target_id TEXT NOT NULL,conversation_id TEXT NOT NULL,message_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(article_id,target_type,target_id))"));
+  const post=await first(stmt(db,"SELECT post_id FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId));
+  let deletedPosts=0,deletedMessages=0;
+  if(post?.post_id){
+   const removed=await run(stmt(db,"DELETE FROM posts WHERE id=? AND author_id=?",String(post.post_id),authorId));
+   deletedPosts=Number(removed?.meta?.changes||0);
+   await run(stmt(db,"DELETE FROM market_news_deliveries WHERE article_id=?",articleId));
+  }
+  const deliveries=await all(stmt(db,"SELECT target_type,target_id,conversation_id,message_id FROM market_news_chat_deliveries WHERE article_id=?",articleId));
+  for(const delivery of deliveries){
+   if(delivery.target_type==="dm"&&env.DB_DM){
+    await run(stmt(env.DB_DM,"UPDATE direct_messages SET deleted_at=? WHERE id=? AND conversation_id=? AND sender_id=?",ts,delivery.message_id,delivery.conversation_id,authorId));
+    const recipients=await all(stmt(env.DB_DM,"SELECT user_id FROM direct_participants WHERE conversation_id=?",delivery.conversation_id));
+    for(const recipient of recipients)if(String(recipient.user_id)!==authorId)await broadcast(env,recipient.user_id,{type:"message",conversationId:delivery.conversation_id,message:{id:delivery.message_id,senderId:authorId,text:"このMarket Newsは削除されました",deleted:true,ts}});
+    deletedMessages++;
+   }else if(delivery.target_type==="group"&&env.DB_GROUP){
+    await run(stmt(env.DB_GROUP,"UPDATE group_messages SET deleted_at=? WHERE id=? AND group_id=? AND sender_id=?",ts,delivery.message_id,delivery.conversation_id,authorId));
+    const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL",delivery.conversation_id));
+    for(const recipient of recipients)if(String(recipient.user_id)!==authorId)await broadcast(env,recipient.user_id,{type:"message",conversationId:delivery.conversation_id,group:true,message:{id:delivery.message_id,senderId:authorId,text:"このMarket Newsは削除されました",deleted:true,ts}});
+    deletedMessages++;
+   }
+  }
+  await run(stmt(db,"DELETE FROM market_news_chat_deliveries WHERE article_id=?",articleId));
+  return json({ok:true,articleId,deletedPosts,deletedMessages});
+ }
+
  const articleId=String(article?.articleId||"").trim().slice(0,80);
  const title=String(article?.title||"").trim().slice(0,100);
  const summary=String(article?.summary||"").trim().slice(0,320);
  const articleBody=String(article?.body||"").trim().slice(0,5000);
  const category=String(article?.category||"経済分析").trim().slice(0,30);
  const publishedAt=String(article?.publishedAt||"");
+ const postEnabled=article?.postEnabled===true;
+ const chatEnabled=article?.chatEnabled===true;
  if(!articleId||!title||!summary||articleBody.length<1||!Number.isFinite(Date.parse(publishedAt)))return bad("Invalid published Market News article",400);
- const db=env.DB_POSTS,ts=now(),postId=id();
- const text="【"+category+"】 "+title+"\n\n"+summary+"\n\n"+articleBody+"\n\n---\nKURO MARKETで読む：https://kurolab.cc.cd/market/news";
- const payload=JSON.stringify({marketNewsArticleId:articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news"});
+ if(!postEnabled&&!chatEnabled)return json({ok:true,articleId,postId:null,chatDelivered:0,skipped:true});
+ const db=env.DB_POSTS,ts=now();
  await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_deliveries(article_id TEXT PRIMARY KEY,post_id TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL)"));
- await db.batch([
-  stmt(db,"INSERT OR IGNORE INTO market_news_deliveries(article_id,post_id,created_at) VALUES(?,?,?)",articleId,postId,ts),
-  stmt(db,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) SELECT ?,?,NULL,NULL,?,'[]',?,?,? WHERE changes()>0",postId,authorId,text,payload,ts,ts)
- ]);
- const delivery=await first(stmt(db,"SELECT post_id FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId));
- if(!delivery?.post_id)return bad("Unable to persist Market News post",503);
- return json({ok:true,duplicate:String(delivery.post_id)!==postId,articleId,postId:String(delivery.post_id)});
+ await run(stmt(db,"CREATE TABLE IF NOT EXISTS market_news_chat_deliveries(article_id TEXT NOT NULL,target_type TEXT NOT NULL,target_id TEXT NOT NULL,conversation_id TEXT NOT NULL,message_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(article_id,target_type,target_id))"));
+ let postId=null,chatDelivered=0,chatFailed=0;
+ const messageText=("【"+category+"】 "+title+"\\n\\n"+summary+"\\n\\n"+articleBody+"\\n\\n---\\nKURO MARKETで読む：https://kurolab.cc.cd/market/news").slice(0,5000);
+ const marketNews={articleId,category,importance:String(article?.importance||"normal"),publishedAt,source:"kuro-market-news",url:"https://kurolab.cc.cd/market/news"};
+ const account=await first(stmt(db,"SELECT display_name,avatar_url FROM market_news_account_settings WHERE account_id=? LIMIT 1",authorId));
+ const sender={id:authorId,name:String(account?.display_name||"KURO MARKET NEWS"),handle:"kuro_market_news",avatar:String(account?.avatar_url||"")};
+
+ if(postEnabled){
+  const nextPostId=id(),postPayload=JSON.stringify({marketNewsArticleId:articleId,...marketNews});
+  await db.batch([
+   stmt(db,"INSERT OR IGNORE INTO market_news_deliveries(article_id,post_id,created_at) VALUES(?,?,?)",articleId,nextPostId,ts),
+   stmt(db,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) SELECT ?,?,NULL,NULL,?,'[]',?,?,? WHERE changes()>0",nextPostId,authorId,messageText,postPayload,ts,ts)
+  ]);
+  const delivery=await first(stmt(db,"SELECT post_id FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId));
+  if(!delivery?.post_id)return bad("Unable to persist Market News post",503);
+  postId=String(delivery.post_id);
+ }
+
+ if(chatEnabled){
+  if(!env.DB_SOCIAL||!env.DB_DM||!env.DB_GROUP)return bad("Market News chat delivery is not configured",503);
+  const followers=await all(stmt(env.DB_SOCIAL,"SELECT follower_id AS user_id FROM follows WHERE followed_id=? AND follower_id<>? ORDER BY created_at DESC LIMIT 500",authorId,authorId));
+  for(const follower of followers){
+   const targetId=String(follower.user_id||"");
+   if(!PROFILE_UUID.test(targetId))continue;
+   let conversation=await first(stmt(env.DB_DM,
+    "SELECT c.id FROM direct_conversations c JOIN direct_participants a ON a.conversation_id=c.id AND a.user_id=? JOIN direct_participants b ON b.conversation_id=c.id AND b.user_id=? WHERE c.kind='direct' ORDER BY c.updated_at DESC LIMIT 1",
+    authorId,targetId
+   ));
+   let conversationId=String(conversation?.id||"");
+   if(!conversationId){
+    conversationId=id();
+    await run(stmt(env.DB_DM,"INSERT INTO direct_conversations(id,kind,title,created_by,created_at,updated_at,payload) VALUES(?,?,?,?,?,?,?)",conversationId,"direct",null,authorId,ts,ts,"{}"));
+    await run(stmt(env.DB_DM,"INSERT OR IGNORE INTO direct_participants(conversation_id,user_id,joined_at) VALUES(?,?,?),(?,?,?)",conversationId,authorId,ts,conversationId,targetId,ts));
+   }
+   const messageId=id();
+   const claimed=await first(stmt(db,"INSERT OR IGNORE INTO market_news_chat_deliveries(article_id,target_type,target_id,conversation_id,message_id,created_at) VALUES(?,'dm',?,?,?,?) RETURNING message_id",articleId,targetId,conversationId,messageId,ts));
+   if(!claimed)continue;
+   try{
+    await run(stmt(env.DB_DM,"INSERT INTO direct_messages(id,conversation_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,conversationId,authorId,messageText,"[]",null,JSON.stringify({marketNews}),ts));
+    await run(stmt(env.DB_DM,"UPDATE direct_conversations SET updated_at=? WHERE id=?",ts,conversationId));
+    await notify(env,targetId,authorId,"dm","KURO MARKET NEWSから新しいニュースが届きました",{conversationId,handle:"kuro_market_news",marketNewsArticleId:articleId});
+    await broadcast(env,targetId,{type:"message",conversationId,message:{id:messageId,text:messageText,media:[],ts,senderId:authorId,name:sender.name,handle:sender.handle,avatar:sender.avatar,marketNews}});
+    chatDelivered++;
+   }catch(error){
+    await run(stmt(db,"DELETE FROM market_news_chat_deliveries WHERE article_id=? AND target_type='dm' AND target_id=?",articleId,targetId));
+    chatFailed++;
+    console.warn("[KURO MARKET NEWS] DM delivery failed",String(error?.message||error).slice(0,160));
+   }
+  }
+
+  const groups=await all(stmt(env.DB_GROUP,"SELECT g.id,g.title FROM group_members m JOIN group_conversations g ON g.id=m.group_id WHERE m.user_id=? AND m.left_at IS NULL ORDER BY g.updated_at DESC LIMIT 300",authorId));
+  for(const group of groups){
+   const groupId=String(group.id||"");
+   if(!groupId)continue;
+   const messageId=id();
+   const claimed=await first(stmt(db,"INSERT OR IGNORE INTO market_news_chat_deliveries(article_id,target_type,target_id,conversation_id,message_id,created_at) VALUES(?,'group',?,?,?,?) RETURNING message_id",articleId,groupId,groupId,messageId,ts));
+   if(!claimed)continue;
+   try{
+    await run(stmt(env.DB_GROUP,"INSERT INTO group_messages(id,group_id,sender_id,body,media_json,reply_to,payload,created_at) VALUES(?,?,?,?,?,?,?,?)",messageId,groupId,authorId,messageText,"[]",null,JSON.stringify({marketNews}),ts));
+    await run(stmt(env.DB_GROUP,"UPDATE group_conversations SET updated_at=? WHERE id=?",ts,groupId));
+    const recipients=await all(stmt(env.DB_GROUP,"SELECT user_id FROM group_members WHERE group_id=? AND left_at IS NULL AND user_id<>?",groupId,authorId));
+    const message={id:messageId,text:messageText,media:[],ts,senderId:authorId,name:sender.name,handle:sender.handle,avatar:sender.avatar,marketNews};
+    for(const recipient of recipients){
+     const targetId=String(recipient.user_id||"");
+     if(!targetId)continue;
+     const mute=await first(stmt(env.DB_GROUP,"SELECT muted FROM group_member_settings WHERE group_id=? AND user_id=?",groupId,targetId));
+     if(Number(mute?.muted)!==1)await notify(env,targetId,authorId,"dm","KURO MARKET NEWSからグループにニュースが届きました",{conversationId:groupId,group:true,handle:"kuro_market_news",marketNewsArticleId:articleId});
+     await broadcast(env,targetId,{type:"message",conversationId:groupId,group:true,message});
+    }
+    chatDelivered++;
+   }catch(error){
+    await run(stmt(db,"DELETE FROM market_news_chat_deliveries WHERE article_id=? AND target_type='group' AND target_id=?",articleId,groupId));
+    chatFailed++;
+    console.warn("[KURO MARKET NEWS] group delivery failed",String(error?.message||error).slice(0,160));
+   }
+  }
+ }
+ if(postEnabled&&!postId)return bad("Unable to persist Market News post",503);
+ return json({ok:true,articleId,postId,chatDelivered,chatFailed,postEnabled,chatEnabled});
+}
 }
 
 async function route(request,env,u){
