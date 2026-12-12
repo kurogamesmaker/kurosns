@@ -1941,6 +1941,16 @@ test("internal Market News route requires a valid signed server request",async()
  assert.equal(response.status,401);
  assert.equal(db.posts.size,0);
 });
+test("internal Market News route accepts the dedicated Market News bridge secret",async()=>{
+ const db=new FakeMarketNewsD1(),secret="dedicated-market-secret",timestamp=String(Date.now()),article={articleId:"news-dedicated-secret",title:"KURO Market News",summary:"要約",body:"記事本文",publishedAt:new Date().toISOString()};
+ const raw=JSON.stringify(article),signature=await marketNewsSignature(secret,timestamp,raw);
+ const response=await worker.fetch(new Request("https://example.test/api/internal/market-news",{
+  method:"POST",headers:{"content-type":"application/json","x-kuro-market-timestamp":timestamp,"x-kuro-market-signature":signature},body:raw
+ }),{KURO_MARKET_NEWS_SECRET:secret,KURO_SNS_NOTIFICATION_SECRET:"different-notification-secret",KURO_MARKET_NEWS_USER_ID:USER_ID,DB_POSTS:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).ok,true);
+ assert.equal(db.posts.size,1);
+});
 test("internal Market News route creates one normal timeline post per published article",async()=>{
  const db=new FakeMarketNewsD1(),secret="test-market-secret",article={articleId:"news-unique-1",title:"KUROテクノロジー新製品",summary:"新製品の概要です。",body:"市場データに基づく記事本文です。",category:"企業動向",importance:"normal",publishedAt:new Date().toISOString()};
  async function publish(){
