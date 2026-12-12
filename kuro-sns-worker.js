@@ -698,12 +698,14 @@ async function handleInternalMarketNews(request,env){
  let account=null;try{account=await first(stmt(db,"SELECT display_name,avatar_url FROM market_news_account_settings WHERE account_id=? LIMIT 1",authorId));}catch(error){console.warn("[KURO MARKET NEWS] account display settings unavailable; using defaults",String(error?.message||error).slice(0,120));}
  const sender={id:authorId,name:String(account?.display_name||"KURO MARKET NEWS"),handle:"kuro_market_news",avatar:String(account?.avatar_url||"")};
 
+ let postInserted=false;
  if(postEnabled){
   const nextPostId=id(),postPayload=JSON.stringify({marketNewsArticleId:articleId,...marketNews});
-  await db.batch([
+  const batchResults=await db.batch([
    stmt(db,"INSERT OR IGNORE INTO market_news_deliveries(article_id,post_id,created_at) VALUES(?,?,?)",articleId,nextPostId,ts),
    stmt(db,"INSERT INTO posts(id,author_id,parent_id,quote_post_id,body,media_json,payload,created_at,updated_at) SELECT ?,?,NULL,NULL,?,'[]',?,?,? WHERE changes()>0",nextPostId,authorId,messageText,postPayload,ts,ts)
   ]);
+  postInserted=Number(batchResults?.[0]?.meta?.changes||0)>0;
   const delivery=await first(stmt(db,"SELECT post_id FROM market_news_deliveries WHERE article_id=? LIMIT 1",articleId));
   if(!delivery?.post_id)return bad("Unable to persist Market News post",503);
   postId=String(delivery.post_id);
@@ -769,7 +771,7 @@ async function handleInternalMarketNews(request,env){
   }
  }
  if(postEnabled&&!postId)return bad("Unable to persist Market News post",503);
- return json({ok:true,articleId,postId,chatDelivered,chatFailed,postEnabled,chatEnabled});
+ return json({ok:true,articleId,postId,duplicate:postEnabled?!postInserted:false,chatDelivered,chatFailed,postEnabled,chatEnabled});
 }
 
 async function route(request,env,u){
