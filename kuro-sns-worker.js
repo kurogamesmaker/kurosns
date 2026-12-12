@@ -772,7 +772,6 @@ async function handleInternalMarketNews(request,env){
  if(postEnabled&&!postId)return bad("Unable to persist Market News post",503);
  return json({ok:true,articleId,postId,chatDelivered,chatFailed,postEnabled,chatEnabled});
 }
-}
 
 async function route(request,env,u){
  const url=new URL(request.url),p=url.pathname.replace(/^\/api/,"").replace(/\/$/,"")||"/",m=request.method;
